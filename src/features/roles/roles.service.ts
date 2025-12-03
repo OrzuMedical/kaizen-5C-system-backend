@@ -27,9 +27,8 @@ export class RolesService {
   private async seedPredefinedRoles(): Promise<void> {
     console.log('Проверка и создание предопределенных ролей...');
 
-    // 1. Создание ролей
+    // 1. Создание самих ролей, если их нет
     for (const roleData of PREDEFINED_ROLES) {
-      // ... (логика создания существующих ролей)
       const existingRole = await this.rolesRepository.findOne({
         where: { name: roleData.name },
       });
@@ -40,13 +39,12 @@ export class RolesService {
       }
     }
 
-    // 2. Получение всех разрешений для Super Admin
+    // 2. Настройка прав для SUPER_ADMIN (Все права)
     const superAdminRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.SUPER_ADMIN },
       relations: ['permissions'],
     });
 
-    // ... (логика присвоения всех разрешений Super Admin) ...
     if (superAdminRole && superAdminRole.permissions.length === 0) {
       const allPermissions = await this.permissionsService.findAll();
       const allPermissionNames = allPermissions.map((p) => p.name);
@@ -54,7 +52,7 @@ export class RolesService {
       console.log('[SEED] Роли "super_admin" присвоены все разрешения.');
     }
 
-    // ⭐️ 3. ПРИСВОЕНИЕ РАЗРЕШЕНИЙ РОЛИ 'USER'
+    // 3. Настройка прав для USER (Только прохождение)
     const userRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.USER },
       relations: ['permissions'],
@@ -62,13 +60,11 @@ export class RolesService {
 
     if (userRole) {
       const requiredUserPermissions = [
-        // Разрешение на прохождение теста
-        PermissionNames.TEST_READ_ATTEMPT,
-        // Разрешение на просмотр своих задач/результатов (используется в SolutionsController)
-        PermissionNames.TASK_READ_OWN,
+        PermissionNames.TEST_ATTEMPT_START,    // Начать тест
+        PermissionNames.TEST_ATTEMPT_SUBMIT,   // Отправить ответы
+        PermissionNames.TEST_ATTEMPT_READ_OWN, // Посмотреть свой результат
       ];
 
-      // Фильтруем, чтобы не добавлять уже существующие
       const permissionsToAdd = requiredUserPermissions.filter(
         (permName) => !userRole.permissions.some((p) => p.name === permName),
       );
@@ -76,13 +72,43 @@ export class RolesService {
       if (permissionsToAdd.length > 0) {
         await this.addPermissionsToRole(userRole.id, permissionsToAdd);
         console.log(
-          `[SEED] Роли "${RoleNames.USER}" присвоены права на чтение/прохождение тестов.`,
+          `[SEED] Роли "${RoleNames.USER}" присвоены права на прохождение тестов.`,
+        );
+      }
+    }
+
+    // ⭐️ 4. Настройка прав для FILIAL (Управление пользователями и просмотр ответов)
+    const filialRole = await this.rolesRepository.findOne({
+      where: { name: RoleNames.FILIAL },
+      relations: ['permissions'],
+    });
+
+    if (filialRole) {
+      const requiredFilialPermissions = [
+        // Управление пользователями
+        PermissionNames.USER_CREATE,
+        PermissionNames.USER_READ,
+        // Просмотр аналитики и ответов на тесты
+        PermissionNames.ANALYTICS_READ_BRANCH, // Общий отчет по филиалу
+        PermissionNames.ANALYTICS_READ_USER,   // Детальные ответы конкретного пользователя
+      ];
+
+      const permissionsToAdd = requiredFilialPermissions.filter(
+        (permName) => !filialRole.permissions.some((p) => p.name === permName),
+      );
+
+      if (permissionsToAdd.length > 0) {
+        await this.addPermissionsToRole(filialRole.id, permissionsToAdd);
+        console.log(
+          `[SEED] Роли "${RoleNames.FILIAL}" присвоены права на управление пользователями и аналитику.`,
         );
       }
     }
 
     console.log('Инициализация ролей завершена.');
   }
+
+  // --- Вспомогательные методы ---
 
   async addPermissionsToRole(
     roleId: number,
@@ -96,10 +122,11 @@ export class RolesService {
       if (perm) {
         permissions.push(perm);
       } else {
-        console.warn(`Разрешение "${name}" не найдено.`);
+        console.warn(`Разрешение "${name}" не найдено в БД.`);
       }
     }
 
+    // Добавляем новые права к существующим
     role.permissions = [...role.permissions, ...permissions];
 
     return this.rolesRepository.save(role);
@@ -125,7 +152,10 @@ export class RolesService {
   }
 
   async findOne(id: number): Promise<Role> {
-    const role = await this.rolesRepository.findOne({ where: { id } });
+    const role = await this.rolesRepository.findOne({ 
+        where: { id },
+        relations: ['permissions'] // Важно подгружать права
+    });
 
     if (!role) {
       throw new NotFoundException(`Роль с ID ${id} не найдена.`);

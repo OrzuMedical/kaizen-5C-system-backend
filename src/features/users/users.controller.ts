@@ -21,7 +21,7 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Post('register')
-  @Public()
+  @Public() // ⚠️ Если создание пользователей только для админов, используйте @Permissions(PermissionNames.USER_CREATE)
   async register(@Body() createUserDto: CreateUserDto) {
     const user = await this.usersService.create(createUserDto);
     const { password, ...result } = user;
@@ -29,13 +29,13 @@ export class UsersController {
   }
 
   @Get()
-  @Permissions(PermissionNames.USER_READ_ALL)
+  @Permissions(PermissionNames.USER_READ) // ⭐️ Обновлено: Право на просмотр списка пользователей
   findAll(@Req() req: any) {
     return this.usersService.findAll(req.user);
   }
 
   @Delete('/:id')
-  @Permissions(PermissionNames.ROLE_MANAGE)
+  @Permissions(PermissionNames.USER_DELETE) // ⭐️ Обновлено: Право на удаление пользователя
   delete(@Req() req: any, @Param('id') id: number) {
     return this.usersService.delete(req.user, id);
   }

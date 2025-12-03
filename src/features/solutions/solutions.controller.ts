@@ -1,5 +1,3 @@
-// src/features/solutions/solutions.controller.ts
-
 import {
   Controller,
   Post,
@@ -10,7 +8,7 @@ import {
   ValidationPipe,
   Param,
 } from '@nestjs/common';
-import { SubmitSolutionDto } from './dto/submit-solution.dto'; // Создайте этот DTO
+import { SubmitSolutionDto } from './dto/submit-solution.dto';
 import { Permissions } from '@/common/decorators/permissions.decorator';
 import { PermissionNames } from '@/common/constants/permissions.constants';
 import { SolutionsService } from './solutions.service';
@@ -21,7 +19,7 @@ export class SolutionsController {
   constructor(private readonly solutionsService: SolutionsService) {}
 
   @Post('start/:testId')
-  @Permissions(PermissionNames.TEST_READ_ATTEMPT)
+  @Permissions(PermissionNames.TEST_ATTEMPT_START) // ⭐️ Обновлено: Право на начало попытки
   async startAttempt(@Param('testId') testId: string, @Req() req: any) {
     return this.solutionsService.startAttempt({
       testId: +testId,
@@ -32,7 +30,7 @@ export class SolutionsController {
   }
 
   @Post('submit/:solutionId')
-  @Permissions(PermissionNames.TEST_READ_ATTEMPT)
+  @Permissions(PermissionNames.TEST_ATTEMPT_SUBMIT) // ⭐️ Обновлено: Право на отправку ответов
   async submitSolution(
     @Param('solutionId') solutionId: number,
     @Req() req,
@@ -47,13 +45,13 @@ export class SolutionsController {
   }
 
   @Get('my/:solutionId')
-  @Permissions(PermissionNames.TEST_READ_ATTEMPT)
+  @Permissions(PermissionNames.TEST_ATTEMPT_READ_OWN) // ⭐️ Обновлено: Право на просмотр своего результата
   async getMyResult(@Param('solutionId') solutionId: string, @Req() req: any) {
     return this.solutionsService.getSolutionById(+solutionId, req.user);
   }
 
   @Get('branch/report')
-  @Permissions(PermissionNames.TEST_READ_ATTEMPT)
+  @Permissions(PermissionNames.ANALYTICS_READ_BRANCH) // ⭐️ Обновлено: Право на просмотр отчета по филиалу
   async getBranchReport(@Req() req: any) {
     return this.solutionsService.getBranchReport(req.user);
   }

@@ -4,10 +4,12 @@ import {
   Body,
   UsePipes,
   ValidationPipe,
+  HttpCode,
+  HttpStatus,
 } from '@nestjs/common';
-import { LoginUserDto } from './dto/login-user.dto'; // Путь может отличаться
 import { AuthService } from './auth.service';
 import { Public } from '@/common/decorators/public.decorator';
+import { LoginUserDto } from './dto/login-user.dto';
 import { GetAccessTokenByPasswordDto } from './dto/auth-access.dto';
 
 @Controller('auth')
@@ -17,13 +19,15 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @HttpCode(HttpStatus.OK) // Явно указываем 200, так как мы не создаем ресурс, а получаем токен
   async login(@Body() loginUserDto: LoginUserDto) {
     return this.authService.login(loginUserDto);
   }
 
   @Public()
   @Post('get-access-token-by-password')
-  async refresh(@Body() body: GetAccessTokenByPasswordDto) {
+  @HttpCode(HttpStatus.OK)
+  async getAccessTokenByPassword(@Body() body: GetAccessTokenByPasswordDto) {
     return this.authService.getAccessTokenByPassword(
       body.password,
       body.departmentName,

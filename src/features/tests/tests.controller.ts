@@ -12,14 +12,12 @@ import {
   HttpCode,
   HttpStatus,
   Query,
-  Global,
 } from '@nestjs/common';
 import { TestsService } from './tests.service';
 import { CreateTestDto } from './dto/create-test.dto';
 import { UpdateTestDto } from './dto/update-test.dto';
 import { Permissions } from '../../common/decorators/permissions.decorator';
 import { PermissionNames } from '@/common/constants/permissions.constants';
-import { Public } from '@/common/decorators/public.decorator';
 
 @Controller('tests')
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
@@ -27,7 +25,7 @@ export class TestsController {
   constructor(private readonly testsService: TestsService) {}
 
   @Post()
-  @Permissions(PermissionNames.ROLE_MANAGE)
+  @Permissions(PermissionNames.TEST_CREATE) // ⭐️ Обновлено: Право на создание теста
   async create(
     @Body() createTestDto: CreateTestDto,
     @Req() req: any,
@@ -38,25 +36,21 @@ export class TestsController {
   }
 
   @Get()
-  @Permissions(PermissionNames.USER_READ_ALL)
+  @Permissions(PermissionNames.TEST_READ) // ⭐️ Обновлено: Право на просмотр списка тестов
   findAll(@Req() req: any) {
     return this.testsService.findAll(req.user);
   }
 
   @Get(':id')
-  @Public()
-  findAllPublic(@Param('id') id: string, @Req() req: any) {
-    return this.testsService.find(Number(id));
-  }
-
-  @Get(':id')
-  @Permissions(PermissionNames.USER_READ_ALL)
+  // Разрешаем просмотр и тем, кто управляет тестами (READ), и тем, кто их проходит (ATTEMPT)
+  // Это позволит User'у загрузить структуру теста перед началом.
+  @Permissions(PermissionNames.TEST_READ)
   findOne(@Param('id') id: string, @Req() req: any) {
     return this.testsService.findOneWithRelations(+id, req.user);
   }
 
   @Put(':id')
-  @Permissions(PermissionNames.ROLE_MANAGE)
+  @Permissions(PermissionNames.TEST_UPDATE) // ⭐️ Обновлено: Право на редактирование
   async update(
     @Param('id') id: string,
     @Body() updateTestDto: UpdateTestDto,
@@ -66,7 +60,7 @@ export class TestsController {
   }
 
   @Delete(':id')
-  @Permissions(PermissionNames.ROLE_MANAGE)
+  @Permissions(PermissionNames.TEST_DELETE) // ⭐️ Обновлено: Право на удаление
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id') id: string, @Req() req: any) {
     await this.testsService.remove(+id, req.user);
