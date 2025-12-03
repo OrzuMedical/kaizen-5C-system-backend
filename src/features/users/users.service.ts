@@ -1,0 +1,230 @@
+import {
+  Injectable,
+  ConflictException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from './entities/user.entity';
+import { CreateUserDto } from './dto/create-user.dto';
+import { RolesService } from '../roles/roles.service';
+import { BranchesService } from '../branches/branches.service';
+import { SUPER_ADMIN_CREDENTIALS } from '@/common/constants/users.constants';
+import * as bcrypt from 'bcryptjs';
+import { RoleNames } from '@/common/constants/roles.constants';
+
+interface UserTokenPayload {
+  id: number;
+  roleName: string;
+  branchId: number | null;
+}
+
+@Injectable()
+export class UsersService {
+  constructor(
+    @InjectRepository(User)
+    private usersRepository: Repository<User>,
+    private rolesService: RolesService,
+    private branchesService: BranchesService,
+  ) {}
+
+  async onModuleInit() {
+    await this.seedSuperAdmin();
+  }
+
+  async create(createUserDto: CreateUserDto): Promise<User> {
+    const { login, password, branchId, roleId, ...rest } = createUserDto; // Деструктурируем
+
+    const existingUser = await this.usersRepository.findOne({
+      where: { login },
+    });
+    if (existingUser) {
+      throw new ConflictException('Пользователь с таким email уже существует.');
+    }
+
+    try {
+      let roleToAssign;
+
+      if (roleId) {
+        roleToAssign = await this.rolesService.findOne(roleId);
+        if (!roleToAssign) {
+          throw new NotFoundException(`Роль с ID ${roleId} не найдена.`);
+        }
+      } else {
+        roleToAssign = await this.rolesService.findByName('user');
+        if (!roleToAssign) {
+          throw new InternalServerErrorException(
+            'Роль "user" не найдена. Проверьте инициализацию ролей.',
+          );
+        }
+      }
+
+      if (branchId) {
+        try {
+          await this.branchesService.findOne(branchId);
+        } catch (e) {
+          throw new NotFoundException(`Филиал с ID ${branchId} не найден.`);
+        }
+      }
+
+      const newUser = this.usersRepository.create({
+        ...rest,
+        login,
+        password,
+        role: roleToAssign,
+        branchId: branchId || null,
+      });
+
+      return await this.usersRepository.save(newUser);
+    } catch (error) {
+      // Ловим ошибки валидации и NotFound, перебрасываем
+      if (
+        error instanceof ConflictException ||
+        error instanceof NotFoundException
+      )
+        throw error;
+
+      // Логируем и перебрасываем общую ошибку сервера
+      console.error('Error creating user:', error);
+      throw new InternalServerErrorException(
+        'Ошибка при создании пользователя.',
+      );
+    }
+  }
+
+  async findAll(requestingUser: UserTokenPayload): Promise<Partial<User>[]> {
+    const isSuperAdmin = requestingUser.roleName === RoleNames.SUPER_ADMIN;
+
+    const whereCondition: any = {};
+    const selectFields: (keyof User)[] = [
+      'id',
+      'login',
+      'firstName',
+      'role',
+      'branch',
+    ];
+
+    if (!isSuperAdmin) {
+      if (!requestingUser.branchId) {
+        return [];
+      }
+      whereCondition.branchId = requestingUser.branchId;
+    }
+
+    if (isSuperAdmin || requestingUser.roleName === RoleNames.ADMIN) {
+      selectFields.push('password'); // Оставлено закомментированным для безопасности
+    }
+
+    const users = await this.usersRepository.find({
+      where: whereCondition,
+      relations: ['role', 'branch'],
+      select: selectFields,
+    });
+
+    return users.map((user) => {
+      if (!selectFields.includes('password')) {
+        const { password, ...safeUser } = user;
+        return safeUser;
+      }
+      return user;
+    }) as Partial<User>[];
+  }
+
+  async findByLogin(login: string): Promise<User | null> {
+    return this.usersRepository.findOne({
+      where: { login },
+      // ⭐️ ДОБАВЛЕНО 'branchId' для корректной аутентификации
+      select: ['id', 'login', 'password', 'firstName', 'roleId', 'branchId'],
+      relations: ['role'],
+    });
+  }
+
+  async findByPassword(password: string): Promise<User | null> {
+    return this.usersRepository.findOne({
+      where: { password },
+      select: ['id', 'login', 'password', 'firstName', 'roleId', 'branchId'],
+      relations: ['role'],
+    });
+  }
+
+  async getPermissionsForUser(userId: number): Promise<string[]> {
+    const user = await this.usersRepository.findOne({
+      where: { id: userId },
+      relations: ['role', 'role.permissions'],
+    });
+
+    if (!user || !user.role) {
+      return [];
+    }
+
+    const permissions = user.role.permissions;
+
+    if (!permissions || permissions.length === 0) {
+      return [];
+    }
+
+    return permissions.map((p) => p.name);
+  }
+
+  async delete(
+    requestingUser: UserTokenPayload,
+    id: number,
+  ): Promise<{ message: string }> {
+    const isSuperAdmin = requestingUser.roleName === RoleNames.SUPER_ADMIN;
+
+    const deleteCondition: any = {};
+
+    if (!isSuperAdmin) {
+      if (!requestingUser.branchId) {
+        return { message: 'Нет пользователей для удаления в этом филиале.' };
+      }
+      deleteCondition.branchId = requestingUser.branchId;
+    } else {
+      deleteCondition.id = Number(id);
+    }
+
+    const deleteResult = await this.usersRepository.delete(deleteCondition);
+
+    return {
+      message: `Удалено пользователей: ${deleteResult.affected || 0}`,
+    };
+  }
+
+  private async seedSuperAdmin(): Promise<void> {
+    console.log('Проверка и создание Super Admin пользователя...');
+
+    const { login, password, firstName } = SUPER_ADMIN_CREDENTIALS;
+
+    const existingUser = await this.usersRepository.findOne({
+      where: { login },
+    });
+
+    if (!existingUser) {
+      try {
+        const superAdminRole =
+          await this.rolesService.findByName('super_admin');
+        if (!superAdminRole) {
+          console.error(
+            'Не удалось создать Super Admin: Роль "super_admin" не найдена.',
+          );
+          return;
+        }
+
+        const newUser = this.usersRepository.create({
+          login,
+          firstName,
+          password,
+          role: superAdminRole,
+          branchId: null,
+        });
+
+        await this.usersRepository.save(newUser);
+      } catch (error) {
+        console.error('Ошибка при сидинге Super Admin:', error.message);
+      }
+    } else {
+      console.log(`[SEED] Пользователь Super Admin (${login}) уже существует.`);
+    }
+  }
+}

@@ -1,0 +1,28 @@
+import { NestFactory, Reflector } from '@nestjs/core';
+import { AppModule } from './app.module';
+import { ValidationPipe } from '@nestjs/common';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { PermissionsGuard } from './common/guards/permissions.guard';
+import { UsersService } from './features/users/users.service';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+
+  app.enableCors({
+    origin: true,
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
+    credentials: true,
+  });
+
+  app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
+
+  const reflector = app.get(Reflector);
+  const usersService = app.get(UsersService);
+
+  app.useGlobalGuards(new JwtAuthGuard(reflector));
+
+  app.useGlobalGuards(new PermissionsGuard(reflector, usersService));
+
+  await app.listen(3000);
+}
+bootstrap();
