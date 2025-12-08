@@ -33,6 +33,7 @@ export class BranchesService {
   }
 
   async findAll(currentUser?: any): Promise<Branch[]> {
+    console.log('Current123', currentUser);
 
     if (currentUser && currentUser.roleName === RoleNames.FILIAL) {
       if (!currentUser.branchName) {

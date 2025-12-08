@@ -31,9 +31,7 @@ export class BranchesController {
 
   @Get()
   @Permissions(PermissionNames.BRANCH_READ)
-  // 2. Добавляем @Req() req
   findAll(@Req() req) {
-    // 3. Передаем пользователя в сервис
     return this.branchesService.findAll(req.user);
   }
 
