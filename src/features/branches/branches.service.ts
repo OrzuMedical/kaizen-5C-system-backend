@@ -32,10 +32,10 @@ export class BranchesService {
     return this.branchesRepository.save(newBranch);
   }
 
-  
   async findAll(currentUser?: any): Promise<Branch[]> {
+    console.log('Current User', currentUser);
+
     if (currentUser && currentUser.roleName === RoleNames.FILIAL) {
-      
       if (!currentUser.departmentName) {
         return [];
       }

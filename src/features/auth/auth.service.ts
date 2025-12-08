@@ -41,7 +41,10 @@ export class AuthService {
       roleName: user.role.name,
       permissions: permissions,
       branchId: branchId,
+      branchName: user.branch.name,
     };
+
+    console.log(payload);
 
     return {
       accessToken: this.jwtService.sign(payload),

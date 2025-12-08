@@ -134,9 +134,16 @@ export class UsersService {
   async findByLogin(login: string): Promise<User | null> {
     return this.usersRepository.findOne({
       where: { login },
-      // ⭐️ ДОБАВЛЕНО 'branchId' для корректной аутентификации
-      select: ['id', 'login', 'password', 'firstName', 'roleId', 'branchId'],
-      relations: ['role'],
+      select: [
+        'id',
+        'login',
+        'password',
+        'firstName',
+        'roleId',
+        'branchId',
+        'branch',
+      ],
+      relations: ['role', 'branch'],
     });
   }
 
