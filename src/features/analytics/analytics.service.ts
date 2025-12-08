@@ -11,6 +11,7 @@ import { SolutionAnswer } from '../solutions/entities/solution-answer.entity';
 import { RoleNames } from '@/common/constants/roles.constants';
 import { openai } from '@/config/openai.config';
 
+// --- Interfaces ---
 interface UserTokenPayload {
   id: number;
   roleName: string;
@@ -40,8 +41,10 @@ interface ReportQueryFilters {
 @Injectable()
 export class AnalyticsService {
   private readonly logger = new Logger(AnalyticsService.name);
+  
+  // Кэш для AI рекомендаций
   private recommendationCache: CacheItem | null = null;
-  private readonly CACHE_TTL_HOURS = 2160; // Кэш живет 90 дней
+  private readonly CACHE_TTL_HOURS = 2160; // 90 дней
 
   constructor(
     @InjectRepository(Solution)
@@ -51,18 +54,21 @@ export class AnalyticsService {
   ) {}
 
   // ----------------------------------------------------
-  // 1. HELPER: ФИЛЬТР СКОУПА
+  // 1. HELPER: Определение области видимости (Scope)
   // ----------------------------------------------------
   private getScopeFilter(user: UserTokenPayload): ReportScope {
     if (user.roleName === RoleNames.SUPER_ADMIN) {
       return {};
     }
     if (!user.branchId) {
-      throw new UnauthorizedException('Не привязан к филиалу.');
+      throw new UnauthorizedException('Пользователь не привязан к филиалу.');
     }
     return { branchId: user.branchId };
   }
 
+  // ----------------------------------------------------
+  // 2. СПИСОК РЕШЕНИЙ ПОЛЬЗОВАТЕЛЯ (ИСТОРИЯ)
+  // ----------------------------------------------------
   async getAllSolutionsByUserId(
     targetUserId: number,
     requestingUser: UserTokenPayload,
@@ -72,6 +78,7 @@ export class AnalyticsService {
 
     const where: any = { userId: targetUserId, status: 'completed' };
 
+    // Проверка прав доступа
     if (!isAdmin) {
       if (targetUserId !== requestingUser.id) {
         throw new UnauthorizedException(
@@ -79,6 +86,7 @@ export class AnalyticsService {
         );
       }
     } else if (requestingUser.branchId) {
+      // Если админ филиала смотрит пользователя
       where.branchId = requestingUser.branchId;
     }
 
@@ -99,25 +107,14 @@ export class AnalyticsService {
 
     if (solutions.length === 0 && !isAdmin) {
       throw new NotFoundException(
-        `Для пользователя ID ${targetUserId} не найдено завершенных решений в Вашем скоупе.`,
-      );
-    }
-
-    if (
-      isAdmin &&
-      solutions.length > 0 &&
-      solutions.every((s) => s.branchId !== requestingUser.branchId) &&
-      requestingUser.branchId
-    ) {
-      throw new NotFoundException(
-        `Для пользователя ID ${targetUserId} не найдено решений в филиале.`,
+        `Для пользователя ID ${targetUserId} не найдено завершенных решений.`,
       );
     }
 
     return solutions.map((s) => ({
       id: s.id,
       testTitle: s.test.title,
-      score: s.score,
+      score: s.score, // Здесь возвращаем полный балл (например, 23 из 25)
       totalPointsPossible: s.totalPointsPossible,
       departmentName: s.departmentName,
       branchName: s.branch?.name || 'Global',
@@ -126,7 +123,7 @@ export class AnalyticsService {
   }
 
   // ----------------------------------------------------
-  // 2. СТАТИСТИКА ПОЛЬЗОВАТЕЛЯ (ДЕТАЛЬНАЯ)
+  // 3. ДЕТАЛИ КОНКРЕТНОГО ТЕСТА (С ОТВЕТАМИ)
   // ----------------------------------------------------
   async getUserTestStats(solutionId: number, user: UserTokenPayload) {
     const scope = this.getScopeFilter(user);
@@ -172,7 +169,7 @@ export class AnalyticsService {
   }
 
   // ----------------------------------------------------
-  // 3. ОТЧЕТ ПО ФИЛИАЛУ / ВСЕХ ФИЛИАЛОВ (С АГРЕГАЦИЕЙ)
+  // 4. ОТЧЕТ ПО ФИЛИАЛУ (С 5-БАЛЛЬНОЙ ШКАЛОЙ)
   // ----------------------------------------------------
   async getBranchReport(user: UserTokenPayload, filters: ReportQueryFilters) {
     const isSuperAdmin = user.roleName === RoleNames.SUPER_ADMIN;
@@ -183,10 +180,9 @@ export class AnalyticsService {
       .innerJoin('solution.branch', 'branch')
       .select('branch.name', 'branchName')
       .addSelect('COUNT(solution.id)', 'testsCompletedCount')
-      .addSelect(
-        'AVG(solution.score * 100.0 / solution.totalPointsPossible)',
-        'averageScorePercent',
-      )
+      // ⭐️ ВАЖНО: Делим балл на 5.0, чтобы получить шкалу от 0 до 5
+      // Если нужна просто средняя сумма баллов (например 23.5), уберите "/ 5.0"
+      .addSelect('AVG(solution.score / 5.0)', 'averageScore')
       .where('solution.status = :status', { status: 'completed' });
 
     if (!isSuperAdmin) {
@@ -209,7 +205,7 @@ export class AnalyticsService {
     queryBuilder.groupBy('branch.name');
     const branchStats = await queryBuilder.getRawMany();
 
-    // Расчет ОБЩЕГО СРЕДНЕГО БАЛЛА (для всего Scope)
+    // Расчет общего среднего
     const overallAvg = await this.calculateOverallAverage(user, filters);
 
     return {
@@ -217,13 +213,13 @@ export class AnalyticsService {
       branchStats: branchStats.map((r) => ({
         branchName: r.branchName,
         testsCompletedCount: parseInt(r.testsCompletedCount),
-        averageScorePercent: parseFloat(r.averageScorePercent).toFixed(2),
+        averageScore: parseFloat(r.averageScore).toFixed(2),
       })),
     };
   }
 
   // ----------------------------------------------------
-  // 4. СТАТИСТИКА ПО ОТДЕЛЕНИЯМ И AI
+  // 5. СТАТИСТИКА ПО ОТДЕЛАМ + AI (С 5-БАЛЛЬНОЙ ШКАЛОЙ)
   // ----------------------------------------------------
   async getDepartmentStats(
     user: UserTokenPayload,
@@ -231,14 +227,12 @@ export class AnalyticsService {
   ) {
     const scope = this.getScopeFilter(user);
 
-    // 1. Агрегация по отделениям
+    // 1. Агрегация по отделам
     let queryBuilder = this.solutionsRepository
       .createQueryBuilder('solution')
       .select('solution.departmentName', 'departmentName')
-      .addSelect(
-        'AVG(solution.score * 100.0 / solution.totalPointsPossible)',
-        'averageScorePercent',
-      )
+      // ⭐️ ВАЖНО: Делим балл на 5.0
+      .addSelect('AVG(solution.score / 5.0)', 'averageScore')
       .addSelect('COUNT(solution.id)', 'testsCompletedCount')
       .where('solution.status = :status', { status: 'completed' });
 
@@ -262,16 +256,17 @@ export class AnalyticsService {
     queryBuilder.groupBy('solution.departmentName');
     const departmentStats = await queryBuilder.getRawMany();
 
-    // 2. Расчет ОБЩЕГО СРЕДНЕГО БАЛЛА (для всего Scope)
+    // 2. Расчет общего среднего
     const overallAvg = await this.calculateOverallAverage(user, filters);
 
-    // 3. Расчет ошибок и генерация рекомендаций
+    // 3. Поиск частых ошибок
     const frequentErrors = await this.getMostFrequentIncorrectAnswers(
       scope.branchId,
       filters.startDate,
       filters.endDate,
     );
 
+    // 4. AI Рекомендации
     const aiRecommendations =
       await this.getOrGenerateAdminRecommendations(frequentErrors);
 
@@ -280,7 +275,7 @@ export class AnalyticsService {
       scope: scope.branchId ? `Branch ID: ${scope.branchId}` : 'Global',
       departmentStats: departmentStats.map((stat) => ({
         ...stat,
-        averageScorePercent: parseFloat(stat.averageScorePercent).toFixed(2),
+        averageScore: parseFloat(stat.averageScore).toFixed(2),
       })),
       frequentErrors: frequentErrors,
       adminRecommendations: aiRecommendations,
@@ -288,7 +283,7 @@ export class AnalyticsService {
   }
 
   // ----------------------------------------------------
-  // 5. HELPER: Расчет Общего Среднего Балла
+  // 6. HELPER: Расчет Общего Среднего Балла (5-балльная шкала)
   // ----------------------------------------------------
   private async calculateOverallAverage(
     user: UserTokenPayload,
@@ -298,10 +293,8 @@ export class AnalyticsService {
 
     const overallAvgResult = this.solutionsRepository
       .createQueryBuilder('solution')
-      .select(
-        'AVG(solution.score * 100.0 / solution.totalPointsPossible)',
-        'overallAverageScorePercent',
-      )
+      // ⭐️ ВАЖНО: Делим балл на 5.0
+      .select('AVG(solution.score / 5.0)', 'overallAverageScore')
       .where('solution.status = :status', { status: 'completed' });
 
     if (!isSuperAdmin) {
@@ -322,12 +315,12 @@ export class AnalyticsService {
     }
 
     const result = await overallAvgResult.getRawOne();
-    const rawAvg = result?.overallAverageScorePercent || '0';
+    const rawAvg = result?.overallAverageScore || '0';
     return parseFloat(rawAvg);
   }
 
   // ----------------------------------------------------
-  // 6. HELPER: Поиск частых ошибок
+  // 7. HELPER: Поиск частых ошибок (SQL)
   // ----------------------------------------------------
   private async getMostFrequentIncorrectAnswers(
     branchId?: number,
@@ -339,9 +332,8 @@ export class AnalyticsService {
       .innerJoin('answer.question', 'question')
       .innerJoin('answer.solution', 'solution')
       .select('question.text', 'questionText')
-      // Алиас 'incorrectCount' (чувствителен к регистру в SQL результате)
       .addSelect('COUNT(answer.id)', 'incorrectCount')
-      .where('answer.isCorrect = :isCorrect', { isCorrect: false }) // Используем параметры для безопасности
+      .where('answer.isCorrect = :isCorrect', { isCorrect: false })
       .andWhere('solution.status = :status', { status: 'completed' });
 
     if (branchId) {
@@ -359,13 +351,11 @@ export class AnalyticsService {
       });
     }
 
-    // ⭐️ ИСПРАВЛЕНИЕ: Используем кавычки для ORDER BY
     query
       .groupBy('question.text')
-      .orderBy('"incorrectCount"', 'DESC') // 👈 ВАЖНО: Кавычки вокруг алиаса
+      .orderBy('"incorrectCount"', 'DESC')
       .limit(5);
 
-    // Преобразуем результат, так как count возвращается как строка
     const rawResults = await query.getRawMany();
 
     return rawResults.map((res) => ({
@@ -375,7 +365,7 @@ export class AnalyticsService {
   }
 
   // ----------------------------------------------------
-  // 7. AI-ГЕНЕРАТОР (С КЭШИРОВАНИЕМ И ЗАЩИТОЙ)
+  // 8. AI-ГЕНЕРАТОР (КЭШИРОВАНИЕ + ЗАПРОС)
   // ----------------------------------------------------
   private generateCacheKey(errors: FrequentError[]): string {
     return JSON.stringify(
@@ -394,6 +384,7 @@ export class AnalyticsService {
     const now = Date.now();
     const expiryTime = this.CACHE_TTL_HOURS * 60 * 60 * 1000;
 
+    // Проверка кэша
     if (
       this.recommendationCache &&
       this.recommendationCache.key === currentKey &&
@@ -403,6 +394,7 @@ export class AnalyticsService {
       return this.recommendationCache.recommendations;
     }
 
+    // Генерация новых
     const recommendations =
       await this.generateAdminRecommendations(frequentErrors);
 
