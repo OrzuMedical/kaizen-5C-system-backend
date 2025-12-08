@@ -12,6 +12,8 @@ export interface JwtPayload {
   roleName: string;
   permissions: string[];
   departmentName?: string;
+  branchId: string;
+  branchName: string;
 }
 
 @Injectable()
@@ -31,6 +33,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roleName: payload.roleName,
       permissions: payload.permissions,
       departmentName: payload.departmentName,
+      branchId: payload.branchId,
+      branchName: payload.branchName,
     };
   }
 }

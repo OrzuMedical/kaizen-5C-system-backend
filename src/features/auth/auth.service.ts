@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { UsersService } from '../users/users.service';
 import { LoginUserDto } from './dto/login-user.dto';
+import { JwtPayload } from 'jsonwebtoken';
 
 @Injectable()
 export class AuthService {
@@ -35,7 +36,7 @@ export class AuthService {
 
     const branchId = user.branchId || null;
 
-    const payload = {
+    const payload: JwtPayload = {
       login: user.login,
       sub: user.id,
       roleName: user.role.name,
