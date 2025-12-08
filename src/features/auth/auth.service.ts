@@ -44,8 +44,6 @@ export class AuthService {
       branchName: user.branch.name,
     };
 
-    console.log(payload);
-
     return {
       accessToken: this.jwtService.sign(payload),
     };

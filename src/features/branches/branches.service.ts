@@ -33,15 +33,14 @@ export class BranchesService {
   }
 
   async findAll(currentUser?: any): Promise<Branch[]> {
-    console.log('Current User', currentUser);
 
     if (currentUser && currentUser.roleName === RoleNames.FILIAL) {
-      if (!currentUser.departmentName) {
+      if (!currentUser.branchName) {
         return [];
       }
 
       return this.branchesRepository.find({
-        where: { name: currentUser.departmentName },
+        where: { id: currentUser.branchId },
       });
     }
 
