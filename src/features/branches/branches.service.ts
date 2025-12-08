@@ -1,5 +1,3 @@
-// branches/branches.service.ts
-
 import {
   Injectable,
   NotFoundException,
@@ -7,9 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Branch } from './entities/branch.entity'; // Импорт сущности
+import { Branch } from './entities/branch.entity';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
+import { RoleNames } from '@/common/constants/roles.constants'; // Не забудьте импортировать RoleNames
 
 @Injectable()
 export class BranchesService {
@@ -33,7 +32,19 @@ export class BranchesService {
     return this.branchesRepository.save(newBranch);
   }
 
-  findAll(): Promise<Branch[]> {
+  
+  async findAll(currentUser?: any): Promise<Branch[]> {
+    if (currentUser && currentUser.roleName === RoleNames.FILIAL) {
+      
+      if (!currentUser.departmentName) {
+        return [];
+      }
+
+      return this.branchesRepository.find({
+        where: { name: currentUser.departmentName },
+      });
+    }
+
     return this.branchesRepository.find();
   }
 
@@ -46,7 +57,7 @@ export class BranchesService {
   }
 
   async update(id: number, updateBranchDto: UpdateBranchDto): Promise<Branch> {
-    const branch = await this.findOne(id); // Проверяем существование
+    const branch = await this.findOne(id);
 
     if (updateBranchDto.name && updateBranchDto.name !== branch.name) {
       const existing = await this.branchesRepository.findOneBy({
@@ -65,9 +76,7 @@ export class BranchesService {
 
   async remove(id: number): Promise<void> {
     await this.findOne(id);
-
     const result = await this.branchesRepository.delete(id);
-
     if (result.affected === 0) {
       throw new NotFoundException(`Филиал с ID ${id} не найден.`);
     }
