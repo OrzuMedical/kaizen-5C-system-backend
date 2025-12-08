@@ -7,7 +7,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Role } from './entities/role.entity';
 import { CreateRoleDto } from './dto/create-role.dto';
-import { PREDEFINED_ROLES, RoleNames } from '@/common/constants/roles.constants';
+import {
+  PREDEFINED_ROLES,
+  RoleNames,
+} from '@/common/constants/roles.constants';
 import { PermissionsService } from '../permissions/permissions.service';
 import { Permission } from '../permissions/entities/permission.entity';
 import { PermissionNames } from '@/common/constants/permissions.constants';
@@ -60,8 +63,8 @@ export class RolesService {
 
     if (userRole) {
       const requiredUserPermissions = [
-        PermissionNames.TEST_ATTEMPT_START,    // Начать тест
-        PermissionNames.TEST_ATTEMPT_SUBMIT,   // Отправить ответы
+        PermissionNames.TEST_ATTEMPT_START, // Начать тест
+        PermissionNames.TEST_ATTEMPT_SUBMIT, // Отправить ответы
         PermissionNames.TEST_ATTEMPT_READ_OWN, // Посмотреть свой результат
       ];
 
@@ -90,7 +93,7 @@ export class RolesService {
         PermissionNames.USER_READ,
         // Просмотр аналитики и ответов на тесты
         PermissionNames.ANALYTICS_READ_BRANCH, // Общий отчет по филиалу
-        PermissionNames.ANALYTICS_READ_USER,   // Детальные ответы конкретного пользователя
+        PermissionNames.ANALYTICS_READ_USER, // Детальные ответы конкретного пользователя
       ];
 
       const permissionsToAdd = requiredFilialPermissions.filter(
@@ -147,14 +150,20 @@ export class RolesService {
     return this.rolesRepository.save(newRole);
   }
 
-  findAll(): Promise<Role[]> {
+  async findAll(currentUser: any): Promise<Role[]> {
+    if (currentUser.roleName === RoleNames.FILIAL) {
+      return this.rolesRepository.find({
+        where: { name: RoleNames.USER },
+      });
+    }
+
     return this.rolesRepository.find();
   }
 
   async findOne(id: number): Promise<Role> {
-    const role = await this.rolesRepository.findOne({ 
-        where: { id },
-        relations: ['permissions'] // Важно подгружать права
+    const role = await this.rolesRepository.findOne({
+      where: { id },
+      relations: ['permissions'],
     });
 
     if (!role) {
