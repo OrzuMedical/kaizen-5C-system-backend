@@ -19,6 +19,10 @@ export class AuthService {
       return null;
     }
 
+    if (user.password !== pass) {
+      return null;
+    }
+
     return user;
   }
 
