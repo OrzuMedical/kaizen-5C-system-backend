@@ -103,6 +103,7 @@ export class UsersService {
       'firstName',
       'role',
       'branch',
+      'createdAt'
     ];
 
     if (!isSuperAdmin) {

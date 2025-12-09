@@ -266,7 +266,6 @@ export class AnalyticsService {
       filters.endDate,
     );
 
-    // 4. AI Рекомендации
     const aiRecommendations =
       await this.getOrGenerateAdminRecommendations(frequentErrors);
 
@@ -282,9 +281,7 @@ export class AnalyticsService {
     };
   }
 
-  // ----------------------------------------------------
-  // 6. HELPER: Расчет Общего Среднего Балла (5-балльная шкала)
-  // ----------------------------------------------------
+
   private async calculateOverallAverage(
     user: UserTokenPayload,
     filters: ReportQueryFilters,
@@ -319,9 +316,6 @@ export class AnalyticsService {
     return parseFloat(rawAvg);
   }
 
-  // ----------------------------------------------------
-  // 7. HELPER: Поиск частых ошибок (SQL)
-  // ----------------------------------------------------
   private async getMostFrequentIncorrectAnswers(
     branchId?: number,
     startDate?: string,
@@ -364,9 +358,6 @@ export class AnalyticsService {
     }));
   }
 
-  // ----------------------------------------------------
-  // 8. AI-ГЕНЕРАТОР (КЭШИРОВАНИЕ + ЗАПРОС)
-  // ----------------------------------------------------
   private generateCacheKey(errors: FrequentError[]): string {
     return JSON.stringify(
       errors.map((e) => [e.questionText, e.incorrectCount]),
@@ -384,7 +375,6 @@ export class AnalyticsService {
     const now = Date.now();
     const expiryTime = this.CACHE_TTL_HOURS * 60 * 60 * 1000;
 
-    // Проверка кэша
     if (
       this.recommendationCache &&
       this.recommendationCache.key === currentKey &&
@@ -394,7 +384,6 @@ export class AnalyticsService {
       return this.recommendationCache.recommendations;
     }
 
-    // Генерация новых
     const recommendations =
       await this.generateAdminRecommendations(frequentErrors);
 
