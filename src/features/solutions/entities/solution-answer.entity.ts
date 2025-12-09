@@ -19,12 +19,12 @@ export class SolutionAnswer {
   @JoinColumn({ name: 'solutionId' })
   solution: Solution;
 
-  @Column({ type: 'varchar' })
-  questionId: string; // ID вопроса (строка)
-
   @ManyToOne(() => Question)
   @JoinColumn({ name: 'questionId' })
   question: Question;
+
+  @Column()
+  questionId: number;
 
   @Column('simple-array', { nullable: true })
   selectedAnswerIds: string[] | null;
