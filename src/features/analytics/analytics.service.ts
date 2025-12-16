@@ -92,9 +92,8 @@ export class AnalyticsService {
       testsCompletedCount: 1,
       averageScore: Number(((s.score / s.totalPointsPossible) * 5).toFixed(1)),
       groupAverages: s.groupAverages,
-      // --- 3. ДОБАВЛЯЕМ НОВЫЕ ПОЛЯ В ОТВЕТ ---
-      lastTestDate: s.completedAt, // Дата последнего теста
-      lastUserName: s.userName, // Имя сотрудника
+      lastTestDate: s.completedAt,
+      lastUserName: s.userName,
     }));
 
     // 3. Считаем общий средний балл
