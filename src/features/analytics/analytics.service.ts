@@ -43,7 +43,9 @@ export interface SolutionWithGroups {
   totalPointsPossible: number;
   completedAt: Date | null;
   groupAverages: Record<string, number>;
-  userName: string; // <--- 1. ДОБАВИЛИ ПОЛЕ
+  userName: string; 
+  branchId: number | null; // <--- ДОБАВЛЕНО: ID филиала
+  branchName: string;      // <--- ДОБАВЛЕНО: Имя филиала
 }
 
 @Injectable()
@@ -124,46 +126,92 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 3. ОТЧЕТ ПО ФИЛИАЛАМ
+  // 3. ОТЧЕТ ПО ФИЛИАЛАМ (ОБНОВЛЕН ДЛЯ ВКЛЮЧЕНИЯ СРЕДНЕГО БАЛЛА ПО ГРУППАМ)
   // =================================================================
   async getBranchReport(filters: ReportQueryFilters) {
-    const { startDate, endDate, branchId } = filters;
+    const { branchId, startDate, endDate } = filters;
 
-    const qb = this.solutionsRepository
-      .createQueryBuilder('solution')
-      .leftJoin('solution.branch', 'branch')
-      .select('branch.name', 'branchName')
-      .addSelect('COUNT(solution.id)', 'testsCount')
-      .addSelect(
-        'AVG(solution.score * 5.0 / solution.totalPointsPossible)',
-        'avgScore',
-      )
-      .where('solution.status = :status', { status: 'completed' });
+    // 1. Получаем результаты последних тестов по всем отделениям, 
+    // чтобы иметь данные о категориях (группах).
+    const latestDepartmentResults = await this.getLastDepartmentResults(
+      branchId, // Передаем фильтр по филиалу, если есть
+      startDate,
+      endDate,
+    );
 
-    if (branchId) {
-      qb.andWhere('solution.branchId = :branchId', { branchId });
+    // 2. Агрегация результатов по Филиалам
+    const branchAggregation = new Map<
+      number,
+      {
+        branchName: string;
+        totalScore: number;
+        totalPossible: number;
+        testsCount: number; // Количество отделений, у которых есть последние тесты
+        groupScores: Record<string, { totalScore: number; count: number }>; // Для расчета среднего по группам
+      }
+    >();
+
+    for (const result of latestDepartmentResults) {
+      // Ключ для агрегации: ID филиала (или 0 для глобальных)
+      const key = result.branchId || 0; 
+      
+      let branchData = branchAggregation.get(key); // <--- ПОЛУЧАЕМ ЗНАЧЕНИЕ
+
+      if (!branchData) { // <--- ПРОВЕРКА НА UNDEFINED
+        branchData = { // <--- ПРИСВАИВАЕМ НОВОЕ ЗНАЧЕНИЕ
+          branchName: result.branchName,
+          totalScore: 0,
+          totalPossible: 0,
+          testsCount: 0,
+          groupScores: {},
+        };
+        branchAggregation.set(key, branchData); // <--- УСТАНАВЛИВАЕМ В MAP
+      }
+
+      // Обновляем общие баллы
+      branchData.totalScore += result.score;
+      branchData.totalPossible += result.totalPointsPossible;
+      branchData.testsCount += 1;
+
+      // Агрегируем средние баллы по группам (категориям)
+      for (const groupName of Object.keys(result.groupAverages)) {
+        const groupAverage5 = result.groupAverages[groupName]; // Балл 1-5
+        
+        if (!branchData.groupScores[groupName]) {
+          branchData.groupScores[groupName] = { totalScore: 0, count: 0 };
+        }
+        
+        // Суммируем баллы 1-5 для последующего усреднения
+        branchData.groupScores[groupName].totalScore += groupAverage5;
+        branchData.groupScores[groupName].count += 1;
+      }
     }
-    if (startDate) {
-      qb.andWhere('solution.completedAt >= :startDate', {
-        startDate: new Date(startDate),
-      });
-    }
-    if (endDate) {
-      qb.andWhere('solution.completedAt <= :endDate', {
-        endDate: new Date(endDate),
-      });
-    }
 
-    qb.groupBy('branch.name');
+    // 3. Финальное форматирование и расчеты
+    const branchStats = Array.from(branchAggregation.values()).map((data) => {
+      // Расчет среднего балла по каждой группе
+      const groupAverages: Record<string, number> = {};
+      for (const [groupName, scores] of Object.entries(data.groupScores)) {
+        groupAverages[groupName] = Number(
+          (scores.totalScore / scores.count).toFixed(1),
+        );
+      }
 
-    const rawResults = await qb.getRawMany();
+      // Общий средний балл филиала (на основе сырых баллов, конвертированный в 1-5)
+      const overallScore =
+        data.totalPossible > 0
+          ? (data.totalScore * 5.0) / data.totalPossible
+          : 0;
 
-    const branchStats = rawResults.map((r) => ({
-      branchName: r.branchName || 'Без филиала',
-      testsCompletedCount: Number(r.testsCount),
-      averageScore: Number(parseFloat(r.avgScore).toFixed(1)),
-    }));
+      return {
+        branchName: data.branchName,
+        testsCompletedCount: data.testsCount,
+        averageScore: Number(overallScore.toFixed(1)),
+        groupAverages: groupAverages, // <--- НОВОЕ ПОЛЕ: Средние баллы по категориям
+      };
+    });
 
+    // 4. Общий средний балл по всем отфильтрованным филиалам
     const overallAverageScore = branchStats.length
       ? branchStats.reduce((acc, item) => acc + item.averageScore, 0) /
         branchStats.length
@@ -176,7 +224,7 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 4. СТАРЫЙ МЕТОД: ПОЛУЧЕНИЕ ПОСЛЕДНИХ РЕЗУЛЬТАТОВ
+  // 4. МЕТОД: ПОЛУЧЕНИЕ ПОСЛЕДНИХ РЕЗУЛЬТАТОВ ПО ОТДЕЛЕНИЯМ (ОБНОВЛЕН)
   // =================================================================
   async getLastDepartmentResults(
     branchId?: number,
@@ -185,8 +233,9 @@ export class AnalyticsService {
   ): Promise<SolutionWithGroups[]> {
     const qb = this.solutionsRepository
       .createQueryBuilder('solution')
-      .leftJoinAndSelect('solution.user', 'user') // Мы джойним юзера, значит данные есть
+      .leftJoinAndSelect('solution.user', 'user')
       .leftJoinAndSelect('solution.test', 'test')
+      .leftJoinAndSelect('solution.branch', 'branch') // <--- ДОБАВЛЕНО: джойним филиал
       .where('solution.status = :status', { status: 'completed' });
 
     if (branchId) qb.andWhere('solution.branchId = :branchId', { branchId });
@@ -199,6 +248,7 @@ export class AnalyticsService {
         endDate: new Date(endDate),
       });
 
+    // Сложный запрос для поиска последней записи по departmentName
     qb.andWhere(`
       (solution.departmentName, solution.completedAt) IN (
         SELECT s2."departmentName", MAX(s2."completedAt")
@@ -243,12 +293,14 @@ export class AnalyticsService {
       }
 
       // --- 2. ФОРМИРУЕМ ИМЯ ПОЛЬЗОВАТЕЛЯ ---
-      // Предполагаем, что у User есть поля firstName/lastName.
-      // Адаптируйте под вашу сущность User.
       const userName = sol.user
         ? `${sol.user.firstName || ''} ${sol.user.login || ''}`.trim() ||
           `User #${sol.user.id}`
         : 'Неизвестный';
+        
+      // --- 3. ДАННЫЕ ФИЛИАЛА ---
+      const branchName = sol.branch?.name || 'Global';
+      const branchIdResult = sol.branch?.id || null;
 
       results.push({
         id: sol.id,
@@ -257,7 +309,9 @@ export class AnalyticsService {
         totalPointsPossible: sol.totalPointsPossible,
         completedAt: sol.completedAt,
         groupAverages,
-        userName, // Добавляем имя
+        userName,
+        branchId: branchIdResult, // <--- ДОБАВЛЕНО
+        branchName: branchName,    // <--- ДОБАВЛЕНО
       });
     }
 
