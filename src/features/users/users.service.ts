@@ -103,7 +103,7 @@ export class UsersService {
       'firstName',
       'role',
       'branch',
-      'createdAt'
+      'createdAt',
     ];
 
     if (!isSuperAdmin) {
@@ -181,21 +181,31 @@ export class UsersService {
   ): Promise<{ message: string }> {
     const isSuperAdmin = requestingUser.roleName === RoleNames.SUPER_ADMIN;
 
-    const deleteCondition: any = {};
+    const deleteCondition: any = {
+      id: Number(id),
+    };
+
+    if (Number(id) === requestingUser.id) {
+      throw new ConflictException('Вы не можете удалить собственный аккаунт.');
+    }
 
     if (!isSuperAdmin) {
       if (!requestingUser.branchId) {
-        return { message: 'Нет пользователей для удаления в этом филиале.' };
+        return { message: 'Нет прав: у вас не указан филиал.' };
       }
       deleteCondition.branchId = requestingUser.branchId;
-    } else {
-      deleteCondition.id = Number(id);
     }
 
     const deleteResult = await this.usersRepository.delete(deleteCondition);
 
+    if (deleteResult.affected === 0) {
+      throw new NotFoundException(
+        'Пользователь не найден или у вас нет прав на его удаление.',
+      );
+    }
+
     return {
-      message: `Удалено пользователей: ${deleteResult.affected || 0}`,
+      message: `Удалено пользователей: ${deleteResult.affected}`,
     };
   }
 
