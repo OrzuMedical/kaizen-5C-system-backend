@@ -43,9 +43,9 @@ export interface SolutionWithGroups {
   totalPointsPossible: number;
   completedAt: Date | null;
   groupAverages: Record<string, number>;
-  userName: string; 
+  userName: string;
   branchId: number | null; // <--- ДОБАВЛЕНО: ID филиала
-  branchName: string;      // <--- ДОБАВЛЕНО: Имя филиала
+  branchName: string; // <--- ДОБАВЛЕНО: Имя филиала
 }
 
 @Injectable()
@@ -131,7 +131,7 @@ export class AnalyticsService {
   async getBranchReport(filters: ReportQueryFilters) {
     const { branchId, startDate, endDate } = filters;
 
-    // 1. Получаем результаты последних тестов по всем отделениям, 
+    // 1. Получаем результаты последних тестов по всем отделениям,
     // чтобы иметь данные о категориях (группах).
     const latestDepartmentResults = await this.getLastDepartmentResults(
       branchId, // Передаем фильтр по филиалу, если есть
@@ -153,12 +153,14 @@ export class AnalyticsService {
 
     for (const result of latestDepartmentResults) {
       // Ключ для агрегации: ID филиала (или 0 для глобальных)
-      const key = result.branchId || 0; 
-      
+      const key = result.branchId || 0;
+
       let branchData = branchAggregation.get(key); // <--- ПОЛУЧАЕМ ЗНАЧЕНИЕ
 
-      if (!branchData) { // <--- ПРОВЕРКА НА UNDEFINED
-        branchData = { // <--- ПРИСВАИВАЕМ НОВОЕ ЗНАЧЕНИЕ
+      if (!branchData) {
+        // <--- ПРОВЕРКА НА UNDEFINED
+        branchData = {
+          // <--- ПРИСВАИВАЕМ НОВОЕ ЗНАЧЕНИЕ
           branchName: result.branchName,
           totalScore: 0,
           totalPossible: 0,
@@ -176,11 +178,11 @@ export class AnalyticsService {
       // Агрегируем средние баллы по группам (категориям)
       for (const groupName of Object.keys(result.groupAverages)) {
         const groupAverage5 = result.groupAverages[groupName]; // Балл 1-5
-        
+
         if (!branchData.groupScores[groupName]) {
           branchData.groupScores[groupName] = { totalScore: 0, count: 0 };
         }
-        
+
         // Суммируем баллы 1-5 для последующего усреднения
         branchData.groupScores[groupName].totalScore += groupAverage5;
         branchData.groupScores[groupName].count += 1;
@@ -188,28 +190,31 @@ export class AnalyticsService {
     }
 
     // 3. Финальное форматирование и расчеты
-    const branchStats = Array.from(branchAggregation.values()).map((data) => {
-      // Расчет среднего балла по каждой группе
-      const groupAverages: Record<string, number> = {};
-      for (const [groupName, scores] of Object.entries(data.groupScores)) {
-        groupAverages[groupName] = Number(
-          (scores.totalScore / scores.count).toFixed(1),
-        );
-      }
+    const branchStats = Array.from(branchAggregation.entries()).map(
+      ([id, data]) => {
+        // Расчет среднего балла по каждой группе
+        const groupAverages: Record<string, number> = {};
+        for (const [groupName, scores] of Object.entries(data.groupScores)) {
+          groupAverages[groupName] = Number(
+            (scores.totalScore / scores.count).toFixed(1),
+          );
+        }
 
-      // Общий средний балл филиала (на основе сырых баллов, конвертированный в 1-5)
-      const overallScore =
-        data.totalPossible > 0
-          ? (data.totalScore * 5.0) / data.totalPossible
-          : 0;
+        // Общий средний балл
+        const overallScore =
+          data.totalPossible > 0
+            ? (data.totalScore * 5.0) / data.totalPossible
+            : 0;
 
-      return {
-        branchName: data.branchName,
-        testsCompletedCount: data.testsCount,
-        averageScore: Number(overallScore.toFixed(1)),
-        groupAverages: groupAverages, // <--- НОВОЕ ПОЛЕ: Средние баллы по категориям
-      };
-    });
+        return {
+          branchId: id, // <--- ДОБАВЛЕНО: Возвращаем ID филиала
+          branchName: data.branchName,
+          testsCompletedCount: data.testsCount,
+          averageScore: Number(overallScore.toFixed(1)),
+          groupAverages: groupAverages,
+        };
+      },
+    );
 
     // 4. Общий средний балл по всем отфильтрованным филиалам
     const overallAverageScore = branchStats.length
@@ -297,7 +302,7 @@ export class AnalyticsService {
         ? `${sol.user.firstName || ''} ${sol.user.login || ''}`.trim() ||
           `User #${sol.user.id}`
         : 'Неизвестный';
-        
+
       // --- 3. ДАННЫЕ ФИЛИАЛА ---
       const branchName = sol.branch?.name || 'Global';
       const branchIdResult = sol.branch?.id || null;
@@ -311,7 +316,7 @@ export class AnalyticsService {
         groupAverages,
         userName,
         branchId: branchIdResult, // <--- ДОБАВЛЕНО
-        branchName: branchName,    // <--- ДОБАВЛЕНО
+        branchName: branchName, // <--- ДОБАВЛЕНО
       });
     }
 
