@@ -11,10 +11,8 @@ import { JwtStrategy } from './jwt.strategy';
     UsersModule,
     PassportModule,
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'SOME_DEFAULT_SECRET', 
-      signOptions: { 
-        expiresIn: '1h' 
-      },
+      secret: process.env.JWT_SECRET || 'SOME_DEFAULT_SECRET',
+      signOptions: {},
     }),
   ],
   controllers: [AuthController],
