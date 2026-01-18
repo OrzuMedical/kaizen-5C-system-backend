@@ -63,6 +63,7 @@ export enum PermissionNames {
   TEST_ATTEMPT_START = 'test.attempt.start',
   TEST_ATTEMPT_SUBMIT = 'test.attempt.submit',
   TEST_ATTEMPT_READ_OWN = 'test.attempt.read_own',
+  TEST_ATTEMPT_DELETE = 'test.attempt.delete',
 
   // Analytics
   ANALYTICS_READ_BRANCH = 'analytics.read.branch',

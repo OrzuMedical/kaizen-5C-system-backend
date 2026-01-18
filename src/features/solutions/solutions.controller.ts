@@ -7,6 +7,7 @@ import {
   UsePipes,
   ValidationPipe,
   Param,
+  Delete,
 } from '@nestjs/common';
 import { SubmitSolutionDto } from './dto/submit-solution.dto';
 import { Permissions } from '@/common/decorators/permissions.decorator';
@@ -54,5 +55,11 @@ export class SolutionsController {
   @Permissions(PermissionNames.ANALYTICS_READ_BRANCH) // ⭐️ Обновлено: Право на просмотр отчета по филиалу
   async getBranchReport(@Req() req: any) {
     return this.solutionsService.getBranchReport(req.user);
+  }
+
+  @Delete(':id')
+  @Permissions(PermissionNames.TEST_ATTEMPT_DELETE) // ⚠️ Убедитесь, что это разрешение добавлено в константы
+  async deleteSolution(@Param('id') id: string) {
+    return this.solutionsService.deleteSolution(+id);
   }
 }

@@ -258,4 +258,18 @@ export class SolutionsService {
       order: { completedAt: 'DESC' },
     });
   }
+
+  async deleteSolution(id: number): Promise<{ message: string }> {
+    const solution = await this.solutionsRepository.findOne({
+      where: { id },
+    });
+
+    if (!solution) {
+      throw new NotFoundException('Решение не найдено.');
+    }
+
+    await this.solutionsRepository.remove(solution);
+
+    return { message: 'История прохождения успешно удалена' };
+  }
 }

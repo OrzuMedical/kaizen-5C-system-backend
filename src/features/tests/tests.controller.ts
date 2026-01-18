@@ -59,10 +59,10 @@ export class TestsController {
     return this.testsService.update(+id, updateTestDto, req.user);
   }
 
-  @Delete(':id')
-  @Permissions(PermissionNames.TEST_DELETE) // ⭐️ Обновлено: Право на удаление
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async remove(@Param('id') id: string, @Req() req: any) {
-    await this.testsService.remove(+id, req.user);
-  }
+  // @Delete(':id')
+  // @Permissions(PermissionNames.TEST_DELETE) // ⭐️ Обновлено: Право на удаление
+  // @HttpCode(HttpStatus.NO_CONTENT)
+  // async remove(@Param('id') id: string, @Req() req: any) {
+  //   await this.testsService.remove(+id, req.user);
+  // }
 }
