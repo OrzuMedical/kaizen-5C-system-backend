@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  Logger, // Добавляем Logger для красивых логов
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -17,6 +18,8 @@ import { PermissionNames } from '@/common/constants/permissions.constants';
 
 @Injectable()
 export class RolesService {
+  private readonly logger = new Logger(RolesService.name);
+
   constructor(
     @InjectRepository(Role)
     private rolesRepository: Repository<Role>,
@@ -28,7 +31,7 @@ export class RolesService {
   }
 
   private async seedPredefinedRoles(): Promise<void> {
-    console.log('Проверка и создание предопределенных ролей...');
+    this.logger.log('Проверка и синхронизация ролей...');
 
     // 1. Создание самих ролей, если их нет
     for (const roleData of PREDEFINED_ROLES) {
@@ -38,24 +41,41 @@ export class RolesService {
       if (!existingRole) {
         const newRole = this.rolesRepository.create(roleData);
         await this.rolesRepository.save(newRole);
-        console.log(`[SEED] Роль "${roleData.name}" создана.`);
+        this.logger.log(`[SEED] Роль "${roleData.name}" создана.`);
       }
     }
 
-    // 2. Настройка прав для SUPER_ADMIN (Все права)
+    // --- 2. СИНХРОНИЗАЦИЯ ПРАВ SUPER_ADMIN (Динамическая) ---
+    // Цель: У Супер-админа ВСЕГДА должны быть ВСЕ права, существующие в системе.
     const superAdminRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.SUPER_ADMIN },
       relations: ['permissions'],
     });
 
-    if (superAdminRole && superAdminRole.permissions.length === 0) {
+    if (superAdminRole) {
+      // Получаем абсолютно все права, которые есть в БД
       const allPermissions = await this.permissionsService.findAll();
-      const allPermissionNames = allPermissions.map((p) => p.name);
-      await this.addPermissionsToRole(superAdminRole.id, allPermissionNames);
-      console.log('[SEED] Роли "super_admin" присвоены все разрешения.');
+      
+      // Находим права, которых НЕТ у админа
+      const missingPermissions = allPermissions.filter(
+        (perm) => !superAdminRole.permissions.some((p) => p.id === perm.id),
+      );
+
+      if (missingPermissions.length > 0) {
+        // Добавляем только недостающие
+        superAdminRole.permissions = [
+          ...superAdminRole.permissions,
+          ...missingPermissions,
+        ];
+        await this.rolesRepository.save(superAdminRole);
+        
+        this.logger.log(
+          `[SEED] SuperAdmin: добавлено ${missingPermissions.length} новых прав (в т.ч. ${missingPermissions.map(p => p.name).join(', ')}).`,
+        );
+      }
     }
 
-    // 3. Настройка прав для USER (Только прохождение)
+    // --- 3. СИНХРОНИЗАЦИЯ ПРАВ USER ---
     const userRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.USER },
       relations: ['permissions'],
@@ -63,24 +83,15 @@ export class RolesService {
 
     if (userRole) {
       const requiredUserPermissions = [
-        PermissionNames.TEST_ATTEMPT_START, // Начать тест
-        PermissionNames.TEST_ATTEMPT_SUBMIT, // Отправить ответы
-        PermissionNames.TEST_ATTEMPT_READ_OWN, // Посмотреть свой результат
+        PermissionNames.TEST_ATTEMPT_START,
+        PermissionNames.TEST_ATTEMPT_SUBMIT,
+        PermissionNames.TEST_ATTEMPT_READ_OWN,
       ];
 
-      const permissionsToAdd = requiredUserPermissions.filter(
-        (permName) => !userRole.permissions.some((p) => p.name === permName),
-      );
-
-      if (permissionsToAdd.length > 0) {
-        await this.addPermissionsToRole(userRole.id, permissionsToAdd);
-        console.log(
-          `[SEED] Роли "${RoleNames.USER}" присвоены права на прохождение тестов.`,
-        );
-      }
+      await this.syncRolePermissions(userRole, requiredUserPermissions);
     }
 
-    // ⭐️ 4. Настройка прав для FILIAL (Управление пользователями и просмотр ответов)
+    // --- 4. СИНХРОНИЗАЦИЯ ПРАВ FILIAL ---
     const filialRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.FILIAL },
       relations: ['permissions'],
@@ -88,30 +99,53 @@ export class RolesService {
 
     if (filialRole) {
       const requiredFilialPermissions = [
-        // Управление пользователями
         PermissionNames.USER_CREATE,
         PermissionNames.USER_READ,
-        // Просмотр аналитики и ответов на тесты
-        PermissionNames.ANALYTICS_READ_BRANCH, // Общий отчет по филиалу
-        PermissionNames.ANALYTICS_READ_USER, // Детальные ответы конкретного пользователя
+        PermissionNames.ANALYTICS_READ_BRANCH,
+        PermissionNames.ANALYTICS_READ_USER,
+        // Если вы хотите, чтобы Филиал тоже мог удалять тесты, добавьте сюда:
+        // PermissionNames.TEST_ATTEMPT_DELETE 
       ];
 
-      const permissionsToAdd = requiredFilialPermissions.filter(
-        (permName) => !filialRole.permissions.some((p) => p.name === permName),
-      );
+      await this.syncRolePermissions(filialRole, requiredFilialPermissions);
+    }
+
+    this.logger.log('Инициализация ролей и прав завершена.');
+  }
+
+  /**
+   * Универсальный метод для проверки и добавления прав роли
+   * Не удаляет старые права, только добавляет недостающие обязательные.
+   */
+  private async syncRolePermissions(role: Role, requiredPermNames: string[]) {
+    // Фильтруем названия прав, которых еще нет у роли
+    const missingPermNames = requiredPermNames.filter(
+      (reqName) => !role.permissions.some((p) => p.name === reqName),
+    );
+
+    if (missingPermNames.length > 0) {
+      const permissionsToAdd: Permission[] = [];
+      
+      for (const name of missingPermNames) {
+        const perm = await this.permissionsService.findByName(name);
+        if (perm) {
+          permissionsToAdd.push(perm);
+        } else {
+          this.logger.warn(`[SEED] Внимание: Право "${name}" требуется для роли "${role.name}", но не найдено в БД.`);
+        }
+      }
 
       if (permissionsToAdd.length > 0) {
-        await this.addPermissionsToRole(filialRole.id, permissionsToAdd);
-        console.log(
-          `[SEED] Роли "${RoleNames.FILIAL}" присвоены права на управление пользователями и аналитику.`,
+        role.permissions = [...role.permissions, ...permissionsToAdd];
+        await this.rolesRepository.save(role);
+        this.logger.log(
+          `[SEED] Роль "${role.name}": добавлены права [${permissionsToAdd.map(p => p.name).join(', ')}]`,
         );
       }
     }
-
-    console.log('Инициализация ролей завершена.');
   }
 
-  // --- Вспомогательные методы ---
+  // --- Остальные методы (CRUD) остаются без изменений ---
 
   async addPermissionsToRole(
     roleId: number,
@@ -124,14 +158,15 @@ export class RolesService {
       const perm = await this.permissionsService.findByName(name);
       if (perm) {
         permissions.push(perm);
-      } else {
-        console.warn(`Разрешение "${name}" не найдено в БД.`);
       }
     }
+    
+    // Избегаем дубликатов при ручном добавлении
+    const newPermissions = permissions.filter(
+         newP => !role.permissions.some(existP => existP.id === newP.id)
+    );
 
-    // Добавляем новые права к существующим
-    role.permissions = [...role.permissions, ...permissions];
-
+    role.permissions = [...role.permissions, ...newPermissions];
     return this.rolesRepository.save(role);
   }
 
