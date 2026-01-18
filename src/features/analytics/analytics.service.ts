@@ -35,7 +35,6 @@ interface CacheItem {
   timestamp: number;
 }
 
-// Тип для решения с группами (внутренний)
 export interface SolutionWithGroups {
   id: number;
   departmentName: string;
@@ -44,8 +43,8 @@ export interface SolutionWithGroups {
   completedAt: Date | null;
   groupAverages: Record<string, number>;
   userName: string;
-  branchId: number | null; // <--- ДОБАВЛЕНО: ID филиала
-  branchName: string; // <--- ДОБАВЛЕНО: Имя филиала
+  branchId: number | null;
+  branchName: string;
 }
 
 @Injectable()
@@ -65,7 +64,7 @@ export class AnalyticsService {
   ) {}
 
   // =================================================================
-  // 1. HELPER: Определение области видимости (Scope)
+  // 1. HELPER: Определение области видимости
   // =================================================================
   private getScopeFilter(user: UserTokenPayload): ReportScope {
     if (user.roleName === RoleNames.SUPER_ADMIN) return {};
@@ -76,19 +75,32 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 2. MAIN: ПОЛНЫЙ ОТЧЕТ ПО ОТДЕЛЕНИЯМ (ДЛЯ FRONTEND)
+  // 2. HELPER: Нормализация дат (Исправление проблемы фильтрации)
+  // =================================================================
+  private getEndOfDay(dateStr: string): Date {
+    const date = new Date(dateStr);
+    date.setHours(23, 59, 59, 999);
+    return date;
+  }
+
+  private getStartOfDay(dateStr: string): Date {
+    const date = new Date(dateStr);
+    date.setHours(0, 0, 0, 0);
+    return date;
+  }
+
+  // =================================================================
+  // 3. MAIN: ПОЛНЫЙ ОТЧЕТ ПО ОТДЕЛЕНИЯМ
   // =================================================================
   async getFullDepartmentReport(filters: ReportQueryFilters) {
     const { branchId, startDate, endDate } = filters;
 
-    // 1. Получаем данные
     const solutions = await this.getLastDepartmentResults(
       branchId,
       startDate,
       endDate,
     );
 
-    // 2. Преобразуем данные под формат таблицы Frontend
     const departmentStats = solutions.map((s) => ({
       departmentName: s.departmentName,
       testsCompletedCount: 1,
@@ -98,24 +110,20 @@ export class AnalyticsService {
       lastUserName: s.userName,
     }));
 
-    // 3. Считаем общий средний балл
     const overallAverageScore = departmentStats.length
       ? departmentStats.reduce((acc, curr) => acc + curr.averageScore, 0) /
         departmentStats.length
       : 0;
 
-    // 4. Получаем Топ Ошибок
     const frequentErrors = await this.getMostFrequentIncorrectAnswers(
       branchId,
       startDate,
       endDate,
     );
 
-    // 5. Генерируем рекомендации AI
     const adminRecommendations =
       await this.getOrGenerateAdminRecommendations(frequentErrors);
 
-    // 6. Возвращаем итоговый объект
     return {
       scope: branchId ? `Филиал #${branchId}` : 'Все филиалы',
       overallAverageScore: Number(overallAverageScore.toFixed(1)),
@@ -126,73 +134,59 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 3. ОТЧЕТ ПО ФИЛИАЛАМ (ОБНОВЛЕН ДЛЯ ВКЛЮЧЕНИЯ СРЕДНЕГО БАЛЛА ПО ГРУППАМ)
+  // 4. ОТЧЕТ ПО ФИЛИАЛАМ
   // =================================================================
   async getBranchReport(filters: ReportQueryFilters) {
     const { branchId, startDate, endDate } = filters;
 
-    // 1. Получаем результаты последних тестов по всем отделениям,
-    // чтобы иметь данные о категориях (группах).
     const latestDepartmentResults = await this.getLastDepartmentResults(
-      branchId, // Передаем фильтр по филиалу, если есть
+      branchId,
       startDate,
       endDate,
     );
 
-    // 2. Агрегация результатов по Филиалам
     const branchAggregation = new Map<
       number,
       {
         branchName: string;
         totalScore: number;
         totalPossible: number;
-        testsCount: number; // Количество отделений, у которых есть последние тесты
-        groupScores: Record<string, { totalScore: number; count: number }>; // Для расчета среднего по группам
+        testsCount: number;
+        groupScores: Record<string, { totalScore: number; count: number }>;
       }
     >();
 
     for (const result of latestDepartmentResults) {
-      // Ключ для агрегации: ID филиала (или 0 для глобальных)
       const key = result.branchId || 0;
-
-      let branchData = branchAggregation.get(key); // <--- ПОЛУЧАЕМ ЗНАЧЕНИЕ
+      let branchData = branchAggregation.get(key);
 
       if (!branchData) {
-        // <--- ПРОВЕРКА НА UNDEFINED
         branchData = {
-          // <--- ПРИСВАИВАЕМ НОВОЕ ЗНАЧЕНИЕ
           branchName: result.branchName,
           totalScore: 0,
           totalPossible: 0,
           testsCount: 0,
           groupScores: {},
         };
-        branchAggregation.set(key, branchData); // <--- УСТАНАВЛИВАЕМ В MAP
+        branchAggregation.set(key, branchData);
       }
 
-      // Обновляем общие баллы
       branchData.totalScore += result.score;
       branchData.totalPossible += result.totalPointsPossible;
       branchData.testsCount += 1;
 
-      // Агрегируем средние баллы по группам (категориям)
       for (const groupName of Object.keys(result.groupAverages)) {
-        const groupAverage5 = result.groupAverages[groupName]; // Балл 1-5
-
+        const groupAverage5 = result.groupAverages[groupName];
         if (!branchData.groupScores[groupName]) {
           branchData.groupScores[groupName] = { totalScore: 0, count: 0 };
         }
-
-        // Суммируем баллы 1-5 для последующего усреднения
         branchData.groupScores[groupName].totalScore += groupAverage5;
         branchData.groupScores[groupName].count += 1;
       }
     }
 
-    // 3. Финальное форматирование и расчеты
     const branchStats = Array.from(branchAggregation.entries()).map(
       ([id, data]) => {
-        // Расчет среднего балла по каждой группе
         const groupAverages: Record<string, number> = {};
         for (const [groupName, scores] of Object.entries(data.groupScores)) {
           groupAverages[groupName] = Number(
@@ -200,14 +194,13 @@ export class AnalyticsService {
           );
         }
 
-        // Общий средний балл
         const overallScore =
           data.totalPossible > 0
             ? (data.totalScore * 5.0) / data.totalPossible
             : 0;
 
         return {
-          branchId: id, // <--- ДОБАВЛЕНО: Возвращаем ID филиала
+          branchId: id,
           branchName: data.branchName,
           testsCompletedCount: data.testsCount,
           averageScore: Number(overallScore.toFixed(1)),
@@ -216,7 +209,6 @@ export class AnalyticsService {
       },
     );
 
-    // 4. Общий средний балл по всем отфильтрованным филиалам
     const overallAverageScore = branchStats.length
       ? branchStats.reduce((acc, item) => acc + item.averageScore, 0) /
         branchStats.length
@@ -229,7 +221,7 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 4. МЕТОД: ПОЛУЧЕНИЕ ПОСЛЕДНИХ РЕЗУЛЬТАТОВ ПО ОТДЕЛЕНИЯМ (ОБНОВЛЕН)
+  // 5. МЕТОД: ПОЛУЧЕНИЕ ПОСЛЕДНИХ РЕЗУЛЬТАТОВ (С ФИКСОМ ДАТ)
   // =================================================================
   async getLastDepartmentResults(
     branchId?: number,
@@ -240,30 +232,44 @@ export class AnalyticsService {
       .createQueryBuilder('solution')
       .leftJoinAndSelect('solution.user', 'user')
       .leftJoinAndSelect('solution.test', 'test')
-      .leftJoinAndSelect('solution.branch', 'branch') // <--- ДОБАВЛЕНО: джойним филиал
+      .leftJoinAndSelect('solution.branch', 'branch')
       .where('solution.status = :status', { status: 'completed' });
 
-    if (branchId) qb.andWhere('solution.branchId = :branchId', { branchId });
-    if (startDate)
-      qb.andWhere('solution.completedAt >= :startDate', {
-        startDate: new Date(startDate),
-      });
-    if (endDate)
-      qb.andWhere('solution.completedAt <= :endDate', {
-        endDate: new Date(endDate),
-      });
+    // Параметры для фильтрации
+    const params: any = { status: 'completed' };
 
-    // Сложный запрос для поиска последней записи по departmentName
-    qb.andWhere(`
-      (solution.departmentName, solution.completedAt) IN (
-        SELECT s2."departmentName", MAX(s2."completedAt")
-        FROM "solutions" s2
-        WHERE s2."status" = 'completed'
-        ${branchId ? `AND s2."branchId" = ${branchId}` : ''}
-        GROUP BY s2."departmentName"
-      )
-    `);
+    // --- ФИКС ДАТ ---
+    if (branchId) {
+      qb.andWhere('solution.branchId = :branchId', { branchId });
+      params.branchId = branchId;
+    }
+    if (startDate) {
+      const start = this.getStartOfDay(startDate);
+      qb.andWhere('solution.completedAt >= :startDate', { startDate: start });
+      params.startDate = start;
+    }
+    if (endDate) {
+      const end = this.getEndOfDay(endDate);
+      qb.andWhere('solution.completedAt <= :endDate', { endDate: end });
+      params.endDate = end;
+    }
 
+    // --- ФИКС ПОДЗАПРОСА ---
+    // Подзапрос теперь тоже учитывает даты, чтобы найти "последний тест В ЭТОМ ПЕРИОДЕ",
+    // а не "последний тест вообще".
+    let subQuery = `
+      SELECT s2."departmentName", MAX(s2."completedAt")
+      FROM "solutions" s2
+      WHERE s2."status" = 'completed'
+    `;
+
+    if (branchId) subQuery += ` AND s2."branchId" = :branchId`;
+    if (startDate) subQuery += ` AND s2."completedAt" >= :startDate`;
+    if (endDate) subQuery += ` AND s2."completedAt" <= :endDate`;
+
+    subQuery += ` GROUP BY s2."departmentName"`;
+
+    qb.andWhere(`(solution.departmentName, solution.completedAt) IN (${subQuery})`, params);
     qb.orderBy('solution.departmentName', 'ASC');
 
     const solutionsRaw = await qb.getMany();
@@ -297,15 +303,10 @@ export class AnalyticsService {
             : 0;
       }
 
-      // --- 2. ФОРМИРУЕМ ИМЯ ПОЛЬЗОВАТЕЛЯ ---
       const userName = sol.user
         ? `${sol.user.firstName || ''} ${sol.user.login || ''}`.trim() ||
           `User #${sol.user.id}`
         : 'Неизвестный';
-
-      // --- 3. ДАННЫЕ ФИЛИАЛА ---
-      const branchName = sol.branch?.name || 'Global';
-      const branchIdResult = sol.branch?.id || null;
 
       results.push({
         id: sol.id,
@@ -315,8 +316,8 @@ export class AnalyticsService {
         completedAt: sol.completedAt,
         groupAverages,
         userName,
-        branchId: branchIdResult, // <--- ДОБАВЛЕНО
-        branchName: branchName, // <--- ДОБАВЛЕНО
+        branchId: sol.branch?.id || null,
+        branchName: sol.branch?.name || 'Global',
       });
     }
 
@@ -324,7 +325,7 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 5. ПРОСМОТР СПИСКА РЕШЕНИЙ ЮЗЕРА
+  // 6. ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ (GET, DETAILS)
   // =================================================================
   async getAllSolutionsByUserId(
     targetUserId: number,
@@ -332,13 +333,10 @@ export class AnalyticsService {
   ) {
     const isSuperAdmin = requestingUser.roleName === RoleNames.SUPER_ADMIN;
     const isAdmin = requestingUser.roleName === RoleNames.ADMIN || isSuperAdmin;
-
     const where: any = { userId: targetUserId, status: 'completed' };
 
     if (!isAdmin && targetUserId !== requestingUser.id) {
-      throw new UnauthorizedException(
-        'Недостаточно прав для просмотра чужих результатов.',
-      );
+      throw new UnauthorizedException('Нет прав доступа.');
     }
     if (isAdmin && requestingUser.branchId) {
       where.branchId = requestingUser.branchId;
@@ -348,21 +346,11 @@ export class AnalyticsService {
       where,
       order: { completedAt: 'DESC' },
       relations: ['test', 'branch'],
-      select: [
-        'id',
-        'testId',
-        'userId',
-        'departmentName',
-        'score',
-        'totalPointsPossible',
-        'completedAt',
-      ] as (keyof Solution)[],
+      select: ['id', 'testId', 'userId', 'departmentName', 'score', 'totalPointsPossible', 'completedAt'],
     });
 
     if (solutions.length === 0 && !isAdmin) {
-      throw new NotFoundException(
-        `Для пользователя ID ${targetUserId} нет завершённых тестов.`,
-      );
+      throw new NotFoundException(`Нет завершённых тестов.`);
     }
 
     return solutions.map((s) => ({
@@ -376,9 +364,6 @@ export class AnalyticsService {
     }));
   }
 
-  // =================================================================
-  // 6. ДЕТАЛИ ОДНОГО ТЕСТА
-  // =================================================================
   async getUserTestStats(solutionId: number, user: UserTokenPayload) {
     const scope = this.getScopeFilter(user);
     const where: any = { id: solutionId };
@@ -392,8 +377,8 @@ export class AnalyticsService {
 
     if (!solution) throw new NotFoundException('Решение не найдено.');
 
-    const questionStats = solution.answers.map((answer) => ({
-      questionText: answer.question?.text || 'Вопрос не найден',
+    const answers = solution.answers.map((answer) => ({
+      questionText: answer.question?.text || 'Удаленный вопрос',
       pointsPossible: answer.question?.points || 0,
       pointsEarned: answer.pointsEarned,
       isCorrect: answer.isCorrect,
@@ -406,12 +391,12 @@ export class AnalyticsService {
       score: solution.score,
       totalPointsPossible: solution.totalPointsPossible,
       completionDate: solution.completedAt,
-      answers: questionStats,
+      answers,
     };
   }
 
   // =================================================================
-  // 7. PRIVATE: ПОЛУЧЕНИЕ ТОП ОШИБОК
+  // 7. ЧАСТЫЕ ОШИБКИ (С ФИКСОМ ДАТ)
   // =================================================================
   private async getMostFrequentIncorrectAnswers(
     branchId?: number,
@@ -430,11 +415,11 @@ export class AnalyticsService {
     if (branchId) query.andWhere('solution.branchId = :branchId', { branchId });
     if (startDate)
       query.andWhere('solution.completedAt >= :startDate', {
-        startDate: new Date(startDate),
+        startDate: this.getStartOfDay(startDate),
       });
     if (endDate)
       query.andWhere('solution.completedAt <= :endDate', {
-        endDate: new Date(endDate),
+        endDate: this.getEndOfDay(endDate),
       });
 
     query.groupBy('question.text').orderBy('"incorrectCount"', 'DESC').limit(5);
@@ -448,7 +433,7 @@ export class AnalyticsService {
   }
 
   // =================================================================
-  // 8. PRIVATE: AI РЕКОМЕНДАЦИИ
+  // 8. AI RECOMENDATIONS (DMAIC PROMPT)
   // =================================================================
   private generateCacheKey(errors: FrequentError[]): string {
     return JSON.stringify(errors);
@@ -458,7 +443,7 @@ export class AnalyticsService {
     frequentErrors: FrequentError[],
   ): Promise<string> {
     if (frequentErrors.length === 0)
-      return 'Нет данных об ошибках. Все показатели в норме.';
+      return 'Ошибок не выявлено. Отличная работа!';
 
     const key = this.generateCacheKey(frequentErrors);
     const now = Date.now();
@@ -469,7 +454,7 @@ export class AnalyticsService {
       this.recommendationCache.key === key &&
       now - this.recommendationCache.timestamp < ttl
     ) {
-      this.logger.log('Returning AI recommendations from cache.');
+      this.logger.log('AI Cache HIT');
       return this.recommendationCache.recommendations;
     }
 
@@ -488,21 +473,42 @@ export class AnalyticsService {
     frequentErrors: FrequentError[],
   ): Promise<string> {
     const list = frequentErrors
-      .map((e) => `Вопрос: "${e.questionText}" — ошибок: ${e.incorrectCount}`)
+      .map((e, i) => `${i + 1}. "${e.questionText}" (Ошибок: ${e.incorrectCount})`)
       .join('\n');
 
+    // DMAIC (Define, Measure, Analyze, Improve, Control)
     const prompt = `
-      Ты аналитик обучения персонала. Вот топ частых ошибок сотрудников в тестах:
+      Роль: Ты - эксперт по обучению персонала и методологии Six Sigma (DMAIC).
+      Задача: Проанализируй частые ошибки сотрудников в тестах и дай отчет руководителю.
+      
+      Список ошибок (Топ-${frequentErrors.length}):
       ${list}
       
-      Сгенерируй 3 конкретные рекомендации для руководителя филиала.
+      Структура ответа (используй Markdown):
+      ### 1. Define (Определение проблемы)
+      Кратко опиши, какая область знаний проседает.
+      
+      ### 2. Analyze (Анализ причин)
+      Почему сотрудники ошибаются именно здесь? (Выдвини гипотезу: сложные формулировки, нехватка практики, устаревшие инструкции).
+      
+      ### 3. Improve (Решение)
+      Дай 3 конкретных шага для исправления:
+      - Кого обучить?
+      - Что изменить в материалах?
+      - Какую практическую отработку провести?
+      
+      ### 4. Control (Контроль)
+      Как проверить, что проблема решена через месяц?
+      
+      Отвечай профессионально, кратко и по делу.
     `;
 
     try {
       const response = await openai.chat.completions.create({
         model: 'gpt-3.5-turbo',
         messages: [{ role: 'user', content: prompt }],
-        max_tokens: 500,
+        max_tokens: 700,
+        temperature: 0.7,
       });
 
       return (
@@ -510,8 +516,8 @@ export class AnalyticsService {
         'AI не смог сгенерировать рекомендации.'
       );
     } catch (e) {
-      this.logger.error('OpenAI error', e);
-      return 'В данный момент рекомендации AI недоступны.';
+      this.logger.error('OpenAI Error', e);
+      return 'Сервис рекомендаций временно недоступен.';
     }
   }
 }
