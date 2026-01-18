@@ -235,10 +235,9 @@ export class AnalyticsService {
       .leftJoinAndSelect('solution.branch', 'branch')
       .where('solution.status = :status', { status: 'completed' });
 
-    // Параметры для фильтрации
     const params: any = { status: 'completed' };
 
-    // --- ФИКС ДАТ ---
+    // --- ФИЛЬТРЫ ---
     if (branchId) {
       qb.andWhere('solution.branchId = :branchId', { branchId });
       params.branchId = branchId;
@@ -254,11 +253,13 @@ export class AnalyticsService {
       params.endDate = end;
     }
 
-    // --- ФИКС ПОДЗАПРОСА ---
-    // Подзапрос теперь тоже учитывает даты, чтобы найти "последний тест В ЭТОМ ПЕРИОДЕ",
-    // а не "последний тест вообще".
+    // --- ⭐️ ГЛАВНОЕ ИСПРАВЛЕНИЕ ЗДЕСЬ ---
+    // Теперь мы группируем не только по имени отдела, но и по ID филиала.
+    // Это позволяет отделам с одинаковыми именами (напр. "Registratura") 
+    // существовать в отчете параллельно для разных филиалов.
+    
     let subQuery = `
-      SELECT s2."departmentName", MAX(s2."completedAt")
+      SELECT s2."departmentName", s2."branchId", MAX(s2."completedAt")
       FROM "solutions" s2
       WHERE s2."status" = 'completed'
     `;
@@ -267,22 +268,29 @@ export class AnalyticsService {
     if (startDate) subQuery += ` AND s2."completedAt" >= :startDate`;
     if (endDate) subQuery += ` AND s2."completedAt" <= :endDate`;
 
-    subQuery += ` GROUP BY s2."departmentName"`;
+    // Группируем по Имени И Филиалу
+    subQuery += ` GROUP BY s2."departmentName", s2."branchId"`;
 
-    qb.andWhere(`(solution.departmentName, solution.completedAt) IN (${subQuery})`, params);
+    // Сравниваем кортеж (имя, филиал, дата)
+    qb.andWhere(
+      `(solution.departmentName, solution.branchId, solution.completedAt) IN (${subQuery})`,
+      params
+    );
+    
     qb.orderBy('solution.departmentName', 'ASC');
 
     const solutionsRaw = await qb.getMany();
     const results: SolutionWithGroups[] = [];
 
+    // ... (Дальше код обработки solutionsRaw остается без изменений) ...
     for (const sol of solutionsRaw) {
+      // (Весь код цикла for остается таким же, как я присылал ранее)
       const answers = await this.answersRepository.find({
         where: { solution: { id: sol.id } },
         relations: ['question', 'question.group'],
       });
 
-      const groupTotals: Record<string, { earned: number; possible: number }> =
-        {};
+      const groupTotals: Record<string, { earned: number; possible: number }> = {};
 
       for (const a of answers) {
         const g = a.question?.group?.name || 'Общие';
@@ -295,17 +303,12 @@ export class AnalyticsService {
       for (const g of Object.keys(groupTotals)) {
         groupAverages[g] =
           groupTotals[g].possible > 0
-            ? Number(
-                ((groupTotals[g].earned / groupTotals[g].possible) * 5).toFixed(
-                  1,
-                ),
-              )
+            ? Number(((groupTotals[g].earned / groupTotals[g].possible) * 5).toFixed(1))
             : 0;
       }
 
       const userName = sol.user
-        ? `${sol.user.firstName || ''} ${sol.user.login || ''}`.trim() ||
-          `User #${sol.user.id}`
+        ? `${sol.user.firstName || ''} ${sol.user.login || ''}`.trim() || `User #${sol.user.id}`
         : 'Неизвестный';
 
       results.push({
@@ -398,6 +401,9 @@ export class AnalyticsService {
   // =================================================================
   // 7. ЧАСТЫЕ ОШИБКИ (С ФИКСОМ ДАТ)
   // =================================================================
+  // =================================================================
+  // 7. ЧАСТЫЕ ОШИБКИ (ИСПРАВЛЕНО: ТОЛЬКО ПО ПОСЛЕДНИМ ТЕСТАМ)
+  // =================================================================
   private async getMostFrequentIncorrectAnswers(
     branchId?: number,
     startDate?: string,
@@ -412,15 +418,42 @@ export class AnalyticsService {
       .where('answer.isCorrect = :isCorrect', { isCorrect: false })
       .andWhere('solution.status = :status', { status: 'completed' });
 
-    if (branchId) query.andWhere('solution.branchId = :branchId', { branchId });
-    if (startDate)
-      query.andWhere('solution.completedAt >= :startDate', {
-        startDate: this.getStartOfDay(startDate),
-      });
-    if (endDate)
-      query.andWhere('solution.completedAt <= :endDate', {
-        endDate: this.getEndOfDay(endDate),
-      });
+    // Параметры для фильтрации
+    const params: any = { status: 'completed' };
+
+    if (branchId) {
+      query.andWhere('solution.branchId = :branchId', { branchId });
+      params.branchId = branchId;
+    }
+    
+    // Даты для фильтрации самого solution (если нужно ограничить период поиска "последнего" теста)
+    if (startDate) {
+      const start = this.getStartOfDay(startDate);
+      query.andWhere('solution.completedAt >= :startDate', { startDate: start });
+      params.startDate = start;
+    }
+    if (endDate) {
+      const end = this.getEndOfDay(endDate);
+      query.andWhere('solution.completedAt <= :endDate', { endDate: end });
+      params.endDate = end;
+    }
+
+    // --- ⭐️ ДОБАВЛЕН ФИЛЬТР: ТОЛЬКО ПОСЛЕДНИЕ ТЕСТЫ ---
+    // Это гарантирует, что ошибки считаются только из тех тестов, которые попали в отчет
+    let subQuery = `
+      SELECT MAX(s2."completedAt")
+      FROM "solutions" s2
+      WHERE s2."status" = 'completed'
+      AND s2."departmentName" = solution."departmentName" 
+    `;
+
+    if (branchId) subQuery += ` AND s2."branchId" = :branchId`;
+    // Если важен период поиска "последнего теста":
+    if (startDate) subQuery += ` AND s2."completedAt" >= :startDate`;
+    if (endDate) subQuery += ` AND s2."completedAt" <= :endDate`;
+
+    // Условие: дата завершения решения должна совпадать с максимальной датой для этого департамента
+    query.andWhere(`solution.completedAt = (${subQuery})`, params);
 
     query.groupBy('question.text').orderBy('"incorrectCount"', 'DESC').limit(5);
 
