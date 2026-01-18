@@ -27,6 +27,7 @@ export const DEFAULT_PERMISSIONS = [
   { name: 'test.attempt.start', description: 'Начало прохождения теста' },
   { name: 'test.attempt.submit', description: 'Отправка результатов теста' },
   { name: 'test.attempt.read_own', description: 'Просмотр своих результатов' },
+  { name: 'test.attempt.delete', description: 'Удаление своих результатов' },
 
   // --- Аналитика (Analytics) ---
   { name: 'analytics.read.branch', description: 'Просмотр отчета по филиалу' },
