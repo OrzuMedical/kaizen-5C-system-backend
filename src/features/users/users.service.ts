@@ -13,6 +13,7 @@ import { BranchesService } from '../branches/branches.service';
 import { SUPER_ADMIN_CREDENTIALS } from '@/common/constants/users.constants';
 import * as bcrypt from 'bcryptjs';
 import { RoleNames } from '@/common/constants/roles.constants';
+import { UpdateUserDto } from './dto/update-user.dto';
 
 interface UserTokenPayload {
   id: number;
@@ -173,6 +174,65 @@ export class UsersService {
     }
 
     return permissions.map((p) => p.name);
+  }
+
+  async update(
+    id: number,
+    updateUserDto: UpdateUserDto,
+    requestingUser: UserTokenPayload,
+  ): Promise<User> {
+    const user = await this.usersRepository.findOne({ where: { id } });
+
+    if (!user) {
+      throw new NotFoundException(`Пользователь с ID ${id} не найден`);
+    }
+
+    // Проверка прав: если не супер-админ, можно редактировать только свой филиал
+    const isSuperAdmin = requestingUser.roleName === RoleNames.SUPER_ADMIN;
+    if (!isSuperAdmin && requestingUser.branchId !== user.branchId) {
+      throw new ConflictException(
+        'Вы не можете редактировать пользователя другого филиала',
+      );
+    }
+
+    // Если меняется логин, проверяем, не занят ли он
+    if (updateUserDto.login && updateUserDto.login !== user.login) {
+      const existingUser = await this.usersRepository.findOne({
+        where: { login: updateUserDto.login },
+      });
+      if (existingUser) {
+        throw new ConflictException(
+          'Пользователь с таким логином уже существует',
+        );
+      }
+    }
+
+    // Если передан пароль, хешируем его. Если пустой - удаляем из DTO, чтобы не перезаписать
+    if (updateUserDto.password) {
+      const salt = await bcrypt.genSalt(10);
+      updateUserDto.password = await bcrypt.hash(updateUserDto.password, salt);
+    } else {
+      delete updateUserDto.password;
+    }
+
+    // Обновляем роль, если передана
+    if (updateUserDto.roleId) {
+      const role = await this.rolesService.findOne(updateUserDto.roleId);
+      if (!role) throw new NotFoundException('Роль не найдена');
+      user.role = role;
+    }
+
+    // Обновляем филиал, если передан
+    if (updateUserDto.branchId) {
+      const branch = await this.branchesService.findOne(updateUserDto.branchId);
+      if (!branch) throw new NotFoundException('Филиал не найден');
+      user.branch = branch;
+    }
+
+    // Мержим изменения
+    const updatedUser = this.usersRepository.merge(user, updateUserDto);
+
+    return this.usersRepository.save(updatedUser);
   }
 
   async delete(
