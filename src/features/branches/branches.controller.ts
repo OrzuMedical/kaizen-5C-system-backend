@@ -10,7 +10,7 @@ import {
   ValidationPipe,
   HttpCode,
   HttpStatus,
-  Req, // 1. Импортируем Req
+  Req,
 } from '@nestjs/common';
 import { BranchesService } from './branches.service';
 import { CreateBranchDto } from './dto/create-branch.dto';

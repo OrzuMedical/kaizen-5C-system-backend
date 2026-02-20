@@ -33,4 +33,11 @@ export class AuthController {
       body.departmentName,
     );
   }
+
+  @Public()
+  @Post('check-password')
+  @HttpCode(HttpStatus.OK)
+  async checkPassword(@Body('password') password: string) {
+    return this.authService.checkPasswordForBranch(password);
+  }
 }

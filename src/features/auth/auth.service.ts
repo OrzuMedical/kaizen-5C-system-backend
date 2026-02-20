@@ -80,4 +80,16 @@ export class AuthService {
       accessToken: this.jwtService.sign(payload),
     };
   }
+
+  async checkPasswordForBranch(password: string): Promise<{ branchName: string | null }> {
+    const user = await this.usersService.findByPassword(password);
+
+    if (!user) {
+      throw new UnauthorizedException('Неверный пароль');
+    }
+
+    return {
+      branchName: user.branch?.name || null,
+    };
+  }
 }
