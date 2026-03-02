@@ -45,10 +45,30 @@ export class SolutionsController {
     });
   }
 
+  @Post('ai-chat/:solutionId')
+  @Permissions(PermissionNames.TEST_ATTEMPT_READ_OWN)
+  async chatAi(
+    @Param('solutionId') solutionId: string,
+    @Body('messages') messages: any[],
+    @Req() req: any,
+  ) {
+    return this.solutionsService.chatWithAi(+solutionId, req.user, messages);
+  }
+
   @Get('my/:solutionId')
-  @Permissions(PermissionNames.TEST_ATTEMPT_READ_OWN) // ⭐️ Обновлено: Право на просмотр своего результата
+  @Permissions(PermissionNames.TEST_ATTEMPT_READ_OWN)
   async getMyResult(@Param('solutionId') solutionId: string, @Req() req: any) {
     return this.solutionsService.getSolutionById(+solutionId, req.user);
+  }
+
+  @Post('ai-generate/:solutionId') // 👈 НОВЫЙ РОУТ
+  @Permissions(PermissionNames.TEST_ATTEMPT_READ_OWN)
+  async generateAiReport(
+    @Param('solutionId') solutionId: string,
+    @Req() req: any,
+  ) {
+    // Генерирует рекомендацию только по явному запросу
+    return this.solutionsService.getAiRecommendation(+solutionId, req.user);
   }
 
   @Get('branch/report')
