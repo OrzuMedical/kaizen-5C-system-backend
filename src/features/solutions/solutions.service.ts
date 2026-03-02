@@ -290,6 +290,7 @@ export class SolutionsService {
 
     const prompt = `
       Ты — строгий эксперт по системе 5С и Kaizen. Проанализируй аудит "${solution.departmentName}".
+      отвечай на узбекистанском языке. Учитывай, что это реальный аудит, и твоя задача — помочь улучшить ситуацию, а не просто похвалить или критиковать. Будь конкретным и конструктивным.
       
       ДАННЫЕ АУДИТА:
       Итоговый балл: ${solution.score} из ${solution.totalPointsPossible}.
@@ -337,7 +338,7 @@ export class SolutionsService {
     const solution = await this.getSolutionById(id, user);
 
     const systemContext = `
-    Ты — эксперт по 5С и Kaizen. Ты ведешь диалог о результатах аудита.
+    Ты — эксперт по 5С и Kaizen. Ты ведешь диалог о результатах аудита. отвечай только на узбекистанском языке.
     Департамент: ${solution.departmentName}. 
     Результат: ${solution.score} из ${solution.totalPointsPossible}.
     
