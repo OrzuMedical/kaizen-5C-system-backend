@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import type { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { AuthModule } from './features/auth/auth.module';
 import { RolesModule } from './features/roles/roles.module';
 import { UsersModule } from './features/users/users.module';
@@ -15,14 +16,10 @@ import { HealthController } from './health.controller';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     TypeOrmModule.forRootAsync({
-      useFactory: (configService: ConfigService) => {
-        const dbPort = Number(configService.getOrThrow('DB_PORT'));
+      useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
+        const databaseUrl = configService.get<string>('DATABASE_URL')?.trim();
         const retryAttempts = Number(configService.get('DB_RETRY_ATTEMPTS', 30));
         const retryDelay = Number(configService.get('DB_RETRY_DELAY', 3000));
-
-        if (!Number.isInteger(dbPort) || dbPort <= 0) {
-          throw new Error('DB_PORT must be a positive integer');
-        }
 
         if (!Number.isInteger(retryAttempts) || retryAttempts <= 0) {
           throw new Error('DB_RETRY_ATTEMPTS must be a positive integer');
@@ -32,17 +29,34 @@ import { HealthController } from './health.controller';
           throw new Error('DB_RETRY_DELAY must be a positive integer');
         }
 
-        return {
+        const commonOptions = {
           type: 'postgres',
-          host: configService.getOrThrow('DB_HOST'),
-          port: dbPort,
-          username: configService.getOrThrow('DB_USERNAME'),
-          password: configService.getOrThrow('DB_PASSWORD'),
-          database: configService.getOrThrow('DB_NAME'),
           autoLoadEntities: true,
           synchronize: configService.get('DB_SYNCHRONIZE', 'true') === 'true',
           retryAttempts,
           retryDelay,
+        } satisfies TypeOrmModuleOptions;
+
+        if (databaseUrl) {
+          return {
+            ...commonOptions,
+            url: databaseUrl,
+          };
+        }
+
+        const dbPort = Number(configService.getOrThrow('DB_PORT'));
+
+        if (!Number.isInteger(dbPort) || dbPort <= 0) {
+          throw new Error('DB_PORT must be a positive integer');
+        }
+
+        return {
+          ...commonOptions,
+          host: configService.getOrThrow<string>('DB_HOST'),
+          port: dbPort,
+          username: configService.getOrThrow<string>('DB_USERNAME'),
+          password: configService.getOrThrow<string>('DB_PASSWORD'),
+          database: configService.getOrThrow<string>('DB_NAME'),
         };
       },
       inject: [ConfigService],

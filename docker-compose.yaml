@@ -1,20 +1,4 @@
 services:
-  postgres:
-    image: postgres:18-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-orzu_medical}
-      POSTGRES_USER: ${POSTGRES_USER:-orzu_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 10s
-      timeout: 5s
-      start_period: 60s
-      retries: 10
-
   backend:
     build:
       context: .
@@ -24,19 +8,13 @@ services:
       - SERVICE_URL_BACKEND_3011
       - NODE_ENV=production
       - PORT=3011
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USERNAME=${POSTGRES_USER:-orzu_user}
-      - DB_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-      - DB_NAME=${POSTGRES_DB:-orzu_medical}
+      - DATABASE_URL=${DATABASE_URL:?Set DATABASE_URL from Coolify Postgres URL internal}
       - DB_SYNCHRONIZE=${DB_SYNCHRONIZE:-true}
       - DB_RETRY_ATTEMPTS=${DB_RETRY_ATTEMPTS:-30}
       - DB_RETRY_DELAY=${DB_RETRY_DELAY:-3000}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - CORS_ORIGIN=${CORS_ORIGIN:-}
-    depends_on:
-      - postgres
     expose:
       - "3011"
     healthcheck:
@@ -49,6 +27,3 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 5
-
-volumes:
-  postgres_data:
