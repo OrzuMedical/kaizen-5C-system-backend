@@ -17,9 +17,19 @@ import { HealthController } from './health.controller';
     TypeOrmModule.forRootAsync({
       useFactory: (configService: ConfigService) => {
         const dbPort = Number(configService.getOrThrow('DB_PORT'));
+        const retryAttempts = Number(configService.get('DB_RETRY_ATTEMPTS', 30));
+        const retryDelay = Number(configService.get('DB_RETRY_DELAY', 3000));
 
         if (!Number.isInteger(dbPort) || dbPort <= 0) {
           throw new Error('DB_PORT must be a positive integer');
+        }
+
+        if (!Number.isInteger(retryAttempts) || retryAttempts <= 0) {
+          throw new Error('DB_RETRY_ATTEMPTS must be a positive integer');
+        }
+
+        if (!Number.isInteger(retryDelay) || retryDelay <= 0) {
+          throw new Error('DB_RETRY_DELAY must be a positive integer');
         }
 
         return {
@@ -31,6 +41,8 @@ import { HealthController } from './health.controller';
           database: configService.getOrThrow('DB_NAME'),
           autoLoadEntities: true,
           synchronize: configService.get('DB_SYNCHRONIZE', 'true') === 'true',
+          retryAttempts,
+          retryDelay,
         };
       },
       inject: [ConfigService],
