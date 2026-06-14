@@ -1,32 +1,39 @@
-# syntax=docker/dockerfile:1.7
+# Этап 1: Сборка (Builder)
+FROM node:22.18.0-alpine AS builder
 
-FROM node:24-alpine AS deps
 WORKDIR /app
+
+# Копируем файлы конфигурации пакетов
 COPY package*.json ./
+
+# Устанавливаем все зависимости (включая dev, чтобы работал nest build)
 RUN npm ci
 
-FROM node:24-alpine AS builder
-WORKDIR /app
-COPY --from=deps /app/node_modules ./node_modules
+# Копируем весь исходный код
 COPY . .
+
+# Собираем проект (компилируем TypeScript в JavaScript в папку dist)
 RUN npm run build
 
-FROM node:24-alpine AS production-deps
+# Этап 2: Продакшен (Runner)
+FROM node:22.18.0-alpine AS production
+
 WORKDIR /app
+
+# Настраиваем переменную окружения для продакшена
 ENV NODE_ENV=production
+
+# Копируем конфигурационные файлы
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
 
-FROM node:24-alpine AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=3011
+# Устанавливаем только продакшен-зависимости (без devDependencies)
+RUN npm ci --omit=dev
 
-COPY --from=production-deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/dist ./dist
-COPY --chown=node:node package*.json ./
+# Копируем скомпилированный код из первого этапа
+COPY --from=builder /app/dist ./dist
 
+# Открываем порт, который указан в вашем main.ts
 EXPOSE 3011
-USER node
 
-CMD ["node", "dist/main.js"]
+# Запускаем приложение
+CMD ["npm", "run", "start:prod"]
