@@ -4,12 +4,20 @@ import { ValidationPipe } from '@nestjs/common';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { UsersService } from './features/users/users.service';
+import { ConfigService } from '@nestjs/config';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const configService = app.get(ConfigService);
+  const corsOrigin = configService.get<string>('CORS_ORIGIN');
 
   app.enableCors({
-    origin: true,
+    origin: corsOrigin
+      ? corsOrigin
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean)
+      : true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });
@@ -23,6 +31,12 @@ async function bootstrap() {
 
   app.useGlobalGuards(new PermissionsGuard(reflector, usersService));
 
-  await app.listen(3000);
+  const port = Number(configService.get('PORT') ?? 3011);
+
+  if (!Number.isInteger(port) || port <= 0) {
+    throw new Error('PORT must be a positive integer');
+  }
+
+  await app.listen(port, '0.0.0.0');
 }
 bootstrap();

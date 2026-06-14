@@ -1,0 +1,11 @@
+.DS_Store
+.git
+.vscode
+coverage
+dist
+node_modules
+npm-debug.log*
+Dockerfile
+.env
+.env.*
+!.env.example
