@@ -13,35 +13,12 @@ services:
       - NODE_ENV=production
       - PORT=${PORT:-3011}
       - CORS_ORIGIN=${CORS_ORIGIN}
-      - DB_HOST=${DB_HOST:-postgres}
-      - DB_PORT=${DB_PORT:-5432}
-      - DB_USERNAME=${DB_USERNAME:-orzu_user}
+      - DATABASE_URL=${DATABASE_URL}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USERNAME=${DB_USERNAME}
       - DB_PASSWORD=${DB_PASSWORD}
-      - DB_NAME=${DB_NAME:-orzu_medical}
+      - DB_NAME=${DB_NAME}
       - DB_SYNCHRONIZE=${DB_SYNCHRONIZE:-true}
-      - DB_RETRY_ATTEMPTS=${DB_RETRY_ATTEMPTS:-30}
-      - DB_RETRY_DELAY=${DB_RETRY_DELAY:-3000}
       - JWT_SECRET=${JWT_SECRET}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  postgres:
-    image: postgres:15-alpine
-    container_name: kaizen-5c-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${DB_USERNAME:-orzu_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_NAME:-orzu_medical}
-    volumes:
-      - kaizen_pg_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-orzu_user} -d ${DB_NAME:-orzu_medical}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-volumes:
-  kaizen_pg_data:
