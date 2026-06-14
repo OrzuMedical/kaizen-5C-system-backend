@@ -21,27 +21,24 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      NODE_ENV: production
-      PORT: 3011
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_USERNAME: ${POSTGRES_USER:-orzu_user}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-      DB_NAME: ${POSTGRES_DB:-orzu_medical}
-      DB_SYNCHRONIZE: ${DB_SYNCHRONIZE:-true}
-      DB_RETRY_ATTEMPTS: ${DB_RETRY_ATTEMPTS:-30}
-      DB_RETRY_DELAY: ${DB_RETRY_DELAY:-3000}
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      CORS_ORIGIN: ${CORS_ORIGIN:-}
-      SERVICE_FQDN_BACKEND_3011: ${SERVICE_FQDN_BACKEND_3011:-}
+      - SERVICE_URL_BACKEND_3011
+      - NODE_ENV=production
+      - PORT=3011
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=${POSTGRES_USER:-orzu_user}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      - DB_NAME=${POSTGRES_DB:-orzu_medical}
+      - DB_SYNCHRONIZE=${DB_SYNCHRONIZE:-true}
+      - DB_RETRY_ATTEMPTS=${DB_RETRY_ATTEMPTS:-30}
+      - DB_RETRY_DELAY=${DB_RETRY_DELAY:-3000}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - CORS_ORIGIN=${CORS_ORIGIN:-}
     depends_on:
       - postgres
     expose:
       - "3011"
-    labels:
-      - traefik.enable=true
-      - traefik.http.services.orzu-backend.loadbalancer.server.port=3011
     healthcheck:
       test:
         [
