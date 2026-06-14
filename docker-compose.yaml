@@ -22,3 +22,9 @@ services:
       - DB_SYNCHRONIZE=${DB_SYNCHRONIZE:-true}
       - JWT_SECRET=${JWT_SECRET}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+    networks:
+      - coolify
+
+networks:
+  coolify:
+    external: true
