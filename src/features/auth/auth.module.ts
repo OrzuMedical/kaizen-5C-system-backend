@@ -6,10 +6,12 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { JwtStrategy } from './jwt.strategy';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { DepartmentsModule } from '../departments/departments.module';
 
 @Module({
   imports: [
     UsersModule,
+    DepartmentsModule,
     PassportModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

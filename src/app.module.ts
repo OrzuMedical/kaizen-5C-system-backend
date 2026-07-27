@@ -11,6 +11,7 @@ import { AnalyticsModule } from './features/analytics/analytics.module';
 import { BranchesModule } from './features/branches/branches.module';
 import { SolutionsModule } from './features/solutions/solutions.module';
 import { HealthController } from './health.controller';
+import { DepartmentsModule } from './features/departments/departments.module';
 
 @Module({
   imports: [
@@ -69,6 +70,7 @@ import { HealthController } from './health.controller';
     TestsModule,
     AnalyticsModule,
     BranchesModule,
+    DepartmentsModule,
     SolutionsModule,
   ],
   controllers: [HealthController],

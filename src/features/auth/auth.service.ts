@@ -4,12 +4,14 @@ import * as bcrypt from 'bcryptjs';
 import { UsersService } from '../users/users.service';
 import { LoginUserDto } from './dto/login-user.dto';
 import { JwtPayload } from 'jsonwebtoken';
+import { DepartmentsService } from '../departments/departments.service';
 
 @Injectable()
 export class AuthService {
   constructor(
     private usersService: UsersService,
     private jwtService: JwtService,
+    private departmentsService: DepartmentsService,
   ) {}
 
   async validateUser(login: string, pass: string): Promise<any> {
@@ -65,6 +67,10 @@ export class AuthService {
       throw new UnauthorizedException('Пользователь не найден');
     }
 
+    const department = await this.departmentsService.validateForBranch(
+      user.branchId,
+      departmentName,
+    );
     const permissions = await this.usersService.getPermissionsForUser(user.id);
 
     const payload = {
@@ -73,7 +79,7 @@ export class AuthService {
       roleName: user.role.name,
       permissions: permissions,
       branchId: user.branchId || null,
-      departmentName: departmentName,
+      departmentName: department.name,
     };
 
     return {
@@ -81,15 +87,25 @@ export class AuthService {
     };
   }
 
-  async checkPasswordForBranch(password: string): Promise<{ branchName: string | null }> {
+  async checkPasswordForBranch(password: string): Promise<{
+    branchId: number | null;
+    branchName: string | null;
+    departments: string[];
+  }> {
     const user = await this.usersService.findByPassword(password);
 
     if (!user) {
       throw new UnauthorizedException('Неверный пароль');
     }
 
+    const departments = user.branchId
+      ? await this.departmentsService.findByBranch(user.branchId)
+      : [];
+
     return {
+      branchId: user.branchId,
       branchName: user.branch?.name || null,
+      departments: departments.map((department) => department.name),
     };
   }
 }

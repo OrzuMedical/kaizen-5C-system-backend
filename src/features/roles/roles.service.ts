@@ -99,6 +99,9 @@ export class RolesService {
 
     if (adminRole) {
       const requiredAdminPermissions = [
+        PermissionNames.BRANCH_READ,
+        PermissionNames.DEPARTMENT_CREATE,
+        PermissionNames.DEPARTMENT_READ,
         PermissionNames.TEST_CREATE,
         PermissionNames.TEST_READ,
         PermissionNames.TEST_UPDATE,

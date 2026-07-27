@@ -17,6 +17,10 @@ export const DEFAULT_PERMISSIONS = [
   { name: 'branch.update', description: 'Обновление филиала' },
   { name: 'branch.delete', description: 'Удаление филиала' },
 
+  // --- Отделения (Departments) ---
+  { name: 'department.create', description: 'Создание отделения' },
+  { name: 'department.read', description: 'Просмотр отделений' },
+
   // --- Тесты (Tests) ---
   { name: 'test.create', description: 'Создание теста' },
   { name: 'test.read', description: 'Просмотр тестов (для управления)' },
@@ -53,6 +57,10 @@ export enum PermissionNames {
   BRANCH_READ = 'branch.read',
   BRANCH_UPDATE = 'branch.update',
   BRANCH_DELETE = 'branch.delete',
+
+  // Departments
+  DEPARTMENT_CREATE = 'department.create',
+  DEPARTMENT_READ = 'department.read',
 
   // Tests (Management)
   TEST_CREATE = 'test.create',

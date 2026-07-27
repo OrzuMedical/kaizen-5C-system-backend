@@ -152,8 +152,16 @@ export class UsersService {
   async findByPassword(password: string): Promise<User | null> {
     return this.usersRepository.findOne({
       where: { password },
-      select: ['id', 'login', 'password', 'firstName', 'roleId', 'branchId'],
-      relations: ['role'],
+      select: [
+        'id',
+        'login',
+        'password',
+        'firstName',
+        'roleId',
+        'branchId',
+        'branch',
+      ],
+      relations: ['role', 'branch'],
     });
   }
 
