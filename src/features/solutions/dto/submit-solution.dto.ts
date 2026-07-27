@@ -25,10 +25,6 @@ export class AnswerSubmissionDto {
 }
 
 export class SubmitSolutionDto {
-  @IsString({ message: 'Название отделения должен быть строкой.' })
-  @IsNotEmpty()
-  departmentName: string;
-
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => AnswerSubmissionDto)

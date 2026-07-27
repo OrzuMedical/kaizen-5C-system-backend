@@ -42,11 +42,15 @@ export class TestsController {
   }
 
   @Get(':id')
-  // Разрешаем просмотр и тем, кто управляет тестами (READ), и тем, кто их проходит (ATTEMPT)
-  // Это позволит User'у загрузить структуру теста перед началом.
   @Permissions(PermissionNames.TEST_READ)
   findOne(@Param('id') id: string, @Req() req: any) {
     return this.testsService.findOneWithRelations(+id, req.user);
+  }
+
+  @Get(':id/attempt')
+  @Permissions(PermissionNames.TEST_ATTEMPT_START)
+  findOneForAttempt(@Param('id') id: string, @Req() req: any) {
+    return this.testsService.findOneForAttempt(+id, req.user);
   }
 
   @Put(':id')

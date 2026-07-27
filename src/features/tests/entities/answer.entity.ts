@@ -12,6 +12,9 @@ export class Answer {
   @Column({ default: false })
   isCorrect: boolean;
 
+  @Column({ default: true })
+  isActive: boolean;
+
   @ManyToOne(() => Question, (question) => question.answers, {
     onDelete: 'CASCADE',
   })

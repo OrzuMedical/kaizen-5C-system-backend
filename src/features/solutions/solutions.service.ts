@@ -60,26 +60,24 @@ export class SolutionsService {
   // 1. НАЧАЛО ПОПЫТКИ (START ATTEMPT)
   // ----------------------------------------------------
   async startAttempt(data: StartAttemptData): Promise<Solution> {
+    const test = await this.testsService.findOneForAttempt(data.testId, {
+      id: data.userId,
+      roleName: RoleNames.USER,
+      branchId: data.branchId,
+      departmentName: data.departmentName,
+    });
+
     const activeSolution = await this.solutionsRepository.findOne({
       where: {
         userId: data.userId,
         testId: data.testId,
+        departmentName: data.departmentName,
         status: 'in_progress',
       },
     });
 
     if (activeSolution) {
       return activeSolution;
-    }
-
-    const test = await this.testsService.findOneWithRelations(data.testId, {
-      id: data.userId,
-      roleName: RoleNames.USER,
-      branchId: data.branchId,
-    });
-
-    if (!test) {
-      throw new NotFoundException('Тест не найден или недоступен.');
     }
 
     const totalPointsPossible = test.groups.reduce((acc, group) => {
@@ -106,6 +104,7 @@ export class SolutionsService {
       where: {
         id: data.solutionId,
         userId: data.userId,
+        departmentName: data.departmentName,
         status: 'in_progress',
       },
       relations: ['test'],
@@ -117,12 +116,13 @@ export class SolutionsService {
       );
     }
 
-    const originalTest = await this.testsService.findOneWithRelations(
+    const originalTest = await this.testsService.findOneForAttempt(
       solution.testId,
       {
         id: data.userId,
         roleName: RoleNames.USER,
         branchId: solution.branchId,
+        departmentName: data.departmentName,
       },
     );
 
@@ -189,7 +189,6 @@ export class SolutionsService {
         await queryRunner.manager.insert(SolutionAnswer, newAnswersData);
       }
 
-      solution.departmentName = data.departmentName;
       solution.score = totalScore;
       solution.completedAt = new Date();
       solution.status = 'completed';

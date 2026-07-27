@@ -43,6 +43,9 @@ export class Test {
   @Column('text', { array: true, default: [] })
   groupsNames: string[];
 
+  @Column('text', { array: true, default: [] })
+  departmentNames: string[];
+
   @Column('integer', { default: 0 })
   questionsCount: number;
 

@@ -10,8 +10,8 @@ export interface JwtPayload {
   roleName: string;
   permissions: string[];
   departmentName?: string;
-  branchId: string;
-  branchName: string;
+  branchId: number | null;
+  branchName: string | null;
 }
 
 @Injectable()

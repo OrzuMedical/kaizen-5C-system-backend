@@ -91,7 +91,23 @@ export class RolesService {
       await this.syncRolePermissions(userRole, requiredUserPermissions);
     }
 
-    // --- 4. СИНХРОНИЗАЦИЯ ПРАВ FILIAL ---
+    // --- 4. СИНХРОНИЗАЦИЯ ПРАВ ADMIN ---
+    const adminRole = await this.rolesRepository.findOne({
+      where: { name: RoleNames.ADMIN },
+      relations: ['permissions'],
+    });
+
+    if (adminRole) {
+      const requiredAdminPermissions = [
+        PermissionNames.TEST_CREATE,
+        PermissionNames.TEST_READ,
+        PermissionNames.TEST_UPDATE,
+      ];
+
+      await this.syncRolePermissions(adminRole, requiredAdminPermissions);
+    }
+
+    // --- 5. СИНХРОНИЗАЦИЯ ПРАВ FILIAL ---
     const filialRole = await this.rolesRepository.findOne({
       where: { name: RoleNames.FILIAL },
       relations: ['permissions'],

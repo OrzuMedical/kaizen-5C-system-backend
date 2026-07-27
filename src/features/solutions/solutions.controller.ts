@@ -40,7 +40,7 @@ export class SolutionsController {
     return this.solutionsService.submitAnswers({
       solutionId,
       userId: req.user.id,
-      departmentName: body.departmentName,
+      departmentName: req.user.departmentName,
       answers: body.answers,
     });
   }

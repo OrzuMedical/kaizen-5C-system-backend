@@ -1,22 +1,41 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, IsNull, Equal } from 'typeorm';
+import {
+  EntityManager,
+  Equal,
+  In,
+  IsNull,
+  Repository,
+} from 'typeorm';
+import { randomBytes } from 'node:crypto';
 import { Test } from './entities/test.entity';
+import { TestGroup } from './entities/test-group.entity';
+import { Question } from './entities/question.entity';
+import { Answer } from './entities/answer.entity';
 import { CreateTestDto } from './dto/create-test.dto';
 import { UpdateTestDto } from './dto/update-test.dto';
-import { RoleNames } from '@/common/constants/roles.constants'; // Импорт Enum
+import { TestGroupDto } from './dto/test-group.dto';
+import { RoleNames } from '@/common/constants/roles.constants';
 
 interface UserTokenPayload {
   id: number;
   roleName: string;
   branchId: number | null;
+  departmentName?: string;
 }
+
+export type TestListItem = Test & { canEdit: boolean };
 
 @Injectable()
 export class TestsService {
   constructor(
     @InjectRepository(Test)
-    private testsRepository: Repository<Test>,
+    private readonly testsRepository: Repository<Test>,
   ) {}
 
   private calculateMetadata(dto: CreateTestDto | UpdateTestDto) {
@@ -26,18 +45,290 @@ export class TestsService {
     if (dto.groups) {
       for (const group of dto.groups) {
         groupNames.push(group.name);
-        if (group.questions) {
-          totalQuestions += group.questions.length;
+        totalQuestions += group.questions?.length ?? 0;
+      }
+    }
+
+    return { totalQuestions, groupNames };
+  }
+
+  private generateEntityId(): string {
+    return randomBytes(10).toString('base64url');
+  }
+
+  private normalizeDepartmentNames(departmentNames: string[]): string[] {
+    const normalizedNames = Array.from(
+      new Set(departmentNames.map((name) => name.trim()).filter(Boolean)),
+    );
+
+    if (normalizedNames.length === 0) {
+      throw new BadRequestException('Выберите хотя бы одно отделение.');
+    }
+
+    return normalizedNames;
+  }
+
+  private filterActiveStructure(test: Test): Test {
+    test.groups = (test.groups ?? [])
+      .filter((group) => group.isActive)
+      .map((group) => {
+        group.questions = (group.questions ?? [])
+          .filter((question) => question.isActive)
+          .map((question) => {
+            question.answers = (question.answers ?? []).filter(
+              (answer) => answer.isActive,
+            );
+            return question;
+          });
+        return group;
+      });
+
+    return test;
+  }
+
+  private async loadTestWithRelations(id: number): Promise<Test> {
+    const test = await this.testsRepository.findOne({
+      where: { id },
+      relations: [
+        'createdBy',
+        'branch',
+        'groups',
+        'groups.questions',
+        'groups.questions.answers',
+      ],
+    });
+
+    if (!test) {
+      throw new NotFoundException(`Тест с ID ${id} не найден.`);
+    }
+
+    return test;
+  }
+
+  private assertBranchAccess(test: Test, user: UserTokenPayload): void {
+    if (user.roleName === RoleNames.SUPER_ADMIN) {
+      return;
+    }
+
+    const isGlobal = test.branchId === null;
+    const isSameBranch =
+      user.branchId !== null && test.branchId === Number(user.branchId);
+
+    if (!isGlobal && !isSameBranch) {
+      throw new NotFoundException(
+        `Тест с ID ${test.id} не найден или недоступен.`,
+      );
+    }
+  }
+
+  private assertManagementAccess(test: Test, user: UserTokenPayload): void {
+    if (user.roleName === RoleNames.SUPER_ADMIN) {
+      return;
+    }
+
+    const canEditLocalTest =
+      user.branchId !== null &&
+      test.branchId !== null &&
+      test.branchId === Number(user.branchId);
+
+    if (!canEditLocalTest) {
+      throw new ForbiddenException(
+        'Можно редактировать только тесты своего филиала.',
+      );
+    }
+  }
+
+  private assertDepartmentAccess(test: Test, user: UserTokenPayload): void {
+    const departmentName = user.departmentName?.trim();
+
+    if (!departmentName) {
+      throw new ForbiddenException(
+        'Для прохождения теста необходимо выбрать отделение.',
+      );
+    }
+
+    // Пустой список оставляет старые тесты доступными всем отделениям.
+    if (
+      test.departmentNames.length > 0 &&
+      !test.departmentNames.includes(departmentName)
+    ) {
+      throw new ForbiddenException(
+        `Тест недоступен для отделения «${departmentName}».`,
+      );
+    }
+  }
+
+  private canEdit(test: Test, user: UserTokenPayload): boolean {
+    if (user.roleName === RoleNames.SUPER_ADMIN) {
+      return true;
+    }
+
+    return (
+      user.branchId !== null &&
+      test.branchId !== null &&
+      test.branchId === Number(user.branchId)
+    );
+  }
+
+  private async ensureIdIsAvailable(
+    repository: Repository<TestGroup | Question | Answer>,
+    id: string,
+    entityLabel: string,
+  ): Promise<void> {
+    const exists = await repository.exist({ where: { id } as never });
+    if (exists) {
+      throw new BadRequestException(
+        `${entityLabel} с идентификатором ${id} уже принадлежит другому тесту.`,
+      );
+    }
+  }
+
+  private async syncStructure(
+    manager: EntityManager,
+    test: Test,
+    groupsDto: TestGroupDto[],
+  ): Promise<void> {
+    const groupRepository = manager.getRepository(TestGroup);
+    const questionRepository = manager.getRepository(Question);
+    const answerRepository = manager.getRepository(Answer);
+
+    const existingGroups = test.groups ?? [];
+    const existingQuestions = existingGroups.flatMap(
+      (group) => group.questions ?? [],
+    );
+    const existingAnswers = existingQuestions.flatMap(
+      (question) => question.answers ?? [],
+    );
+
+    const groupsById = new Map(existingGroups.map((group) => [group.id, group]));
+    const questionsById = new Map(
+      existingQuestions.map((question) => [question.id, question]),
+    );
+    const answersById = new Map(
+      existingAnswers.map((answer) => [answer.id, answer]),
+    );
+
+    if (existingAnswers.length > 0) {
+      await answerRepository.update(
+        { id: In(existingAnswers.map((answer) => answer.id)) },
+        { isActive: false },
+      );
+    }
+    if (existingQuestions.length > 0) {
+      await questionRepository.update(
+        { id: In(existingQuestions.map((question) => question.id)) },
+        { isActive: false },
+      );
+    }
+    if (existingGroups.length > 0) {
+      await groupRepository.update(
+        { id: In(existingGroups.map((group) => group.id)) },
+        { isActive: false },
+      );
+    }
+
+    for (const groupDto of groupsDto) {
+      const groupId = groupDto.id ?? this.generateEntityId();
+      let group = groupsById.get(groupId);
+
+      if (group) {
+        await groupRepository.update(
+          { id: groupId },
+          { name: groupDto.name, isActive: true },
+        );
+        group.name = groupDto.name;
+        group.isActive = true;
+      } else {
+        await this.ensureIdIsAvailable(
+          groupRepository as Repository<TestGroup | Question | Answer>,
+          groupId,
+          'Группа',
+        );
+        group = groupRepository.create({
+          id: groupId,
+          name: groupDto.name,
+          isActive: true,
+          test,
+        });
+        group = await groupRepository.save(group);
+      }
+
+      for (const questionDto of groupDto.questions) {
+        const questionId = questionDto.id ?? this.generateEntityId();
+        let question = questionsById.get(questionId);
+
+        if (question) {
+          await questionRepository.update(
+            { id: questionId },
+            {
+              text: questionDto.text,
+              type: questionDto.type,
+              points: questionDto.points,
+              isActive: true,
+              group,
+            },
+          );
+          question.text = questionDto.text;
+          question.type = questionDto.type;
+          question.points = questionDto.points;
+          question.isActive = true;
+          question.group = group;
+        } else {
+          await this.ensureIdIsAvailable(
+            questionRepository as Repository<TestGroup | Question | Answer>,
+            questionId,
+            'Вопрос',
+          );
+          question = questionRepository.create({
+            id: questionId,
+            text: questionDto.text,
+            type: questionDto.type,
+            points: questionDto.points,
+            isActive: true,
+            group,
+          });
+          question = await questionRepository.save(question);
+        }
+
+        for (const answerDto of questionDto.answers) {
+          const answerId = answerDto.id ?? this.generateEntityId();
+          const answer = answersById.get(answerId);
+
+          if (answer) {
+            await answerRepository.update(
+              { id: answerId },
+              {
+                text: answerDto.text,
+                isCorrect: answerDto.isCorrect,
+                isActive: true,
+                question,
+              },
+            );
+          } else {
+            await this.ensureIdIsAvailable(
+              answerRepository as Repository<TestGroup | Question | Answer>,
+              answerId,
+              'Ответ',
+            );
+            await answerRepository.save(
+              answerRepository.create({
+                id: answerId,
+                text: answerDto.text,
+                isCorrect: answerDto.isCorrect,
+                isActive: true,
+                question,
+              }),
+            );
+          }
         }
       }
     }
-    return { totalQuestions, groupNames };
   }
 
   async create(
     createTestDto: CreateTestDto,
     user: UserTokenPayload,
-    isGlobal: boolean = false,
+    isGlobal = false,
   ): Promise<Test> {
     const { totalQuestions, groupNames } =
       this.calculateMetadata(createTestDto);
@@ -50,58 +341,65 @@ export class TestsService {
       assignedBranchId = user.branchId;
     }
 
-    if (!assignedBranchId && user.roleName !== RoleNames.SUPER_ADMIN) {
+    if (assignedBranchId === null && user.roleName !== RoleNames.SUPER_ADMIN) {
       throw new NotFoundException(
         'Пользователь должен быть привязан к филиалу для создания локального теста.',
       );
     }
 
-    const newTest = this.testsRepository.create({
-      title: createTestDto.title,
-      createdById: user.id,
-      questionsCount: totalQuestions,
-      groupsNames: groupNames,
-      branchId: assignedBranchId,
+    const testId = await this.testsRepository.manager.transaction(
+      async (manager) => {
+        const testRepository = manager.getRepository(Test);
+        const newTest = await testRepository.save(
+          testRepository.create({
+            title: createTestDto.title,
+            createdById: user.id,
+            questionsCount: totalQuestions,
+            groupsNames: groupNames,
+            departmentNames: this.normalizeDepartmentNames(
+              createTestDto.departmentNames,
+            ),
+            branchId: assignedBranchId,
+          }),
+        );
 
-      groups: createTestDto.groups.map((groupDto) => ({
-        ...groupDto,
-        questions: groupDto.questions.map((questionDto) => ({
-          ...questionDto,
-          answers: questionDto.answers,
-        })),
-      })) as any,
-    });
+        await this.syncStructure(manager, newTest, createTestDto.groups);
+        return newTest.id;
+      },
+    );
 
-    return this.testsRepository.save(newTest);
+    return this.findOneWithRelations(testId, user);
   }
 
-  findAll(user: UserTokenPayload): Promise<Test[]> {
+  async findAll(user: UserTokenPayload): Promise<TestListItem[]> {
+    let tests: Test[];
+
     if (user.roleName === RoleNames.SUPER_ADMIN) {
-      return this.testsRepository.find({ relations: ['createdBy', 'branch'] });
-    }
-
-    const userBranchId = user.branchId;
-
-    if (!userBranchId) {
-      const whereCondition = [{ branchId: IsNull() }];
-      return this.testsRepository.find({
-        where: whereCondition,
+      tests = await this.testsRepository.find({
+        relations: ['createdBy', 'branch'],
+      });
+    } else if (!user.branchId) {
+      tests = await this.testsRepository.find({
+        where: [{ branchId: IsNull() }],
+        relations: ['createdBy', 'branch'],
+      });
+    } else {
+      tests = await this.testsRepository.find({
+        where: [
+          { branchId: Equal(Number(user.branchId)) },
+          { branchId: IsNull() },
+        ],
         relations: ['createdBy', 'branch'],
       });
     }
-    const whereCondition = [
-      { branchId: Equal(userBranchId) },
-      { branchId: IsNull() },
-    ];
 
-    return this.testsRepository.find({
-      where: whereCondition,
-      relations: ['createdBy', 'branch'],
-    });
+    return tests.map((test) =>
+      Object.assign(test, { canEdit: this.canEdit(test, user) }),
+    );
   }
 
   async find(testId: number): Promise<Test[]> {
-    return this.testsRepository.find({
+    const tests = await this.testsRepository.find({
       where: { id: testId },
       relations: [
         'createdBy',
@@ -111,52 +409,27 @@ export class TestsService {
         'groups.questions.answers',
       ],
     });
+
+    return tests.map((test) => this.filterActiveStructure(test));
   }
 
   async findOneWithRelations(
     id: number,
     user: UserTokenPayload,
   ): Promise<Test> {
-    if (user.roleName === RoleNames.SUPER_ADMIN) {
-      const test = await this.testsRepository.findOne({
-        where: { id },
-        relations: ['groups', 'groups.questions', 'groups.questions.answers'],
-      });
+    const test = await this.loadTestWithRelations(id);
+    this.assertBranchAccess(test, user);
+    return this.filterActiveStructure(test);
+  }
 
-      if (!test) {
-        throw new NotFoundException(`Тест с ID ${id} не найден.`);
-      }
-      return test;
-    }
-
-    const userBranchId = user.branchId;
-    if (!userBranchId) {
-      const test = await this.testsRepository.findOne({
-        where: { id: id, branchId: IsNull() },
-        relations: ['groups', 'groups.questions', 'groups.questions.answers'],
-      });
-      if (!test) {
-        throw new NotFoundException(
-          `Тест с ID ${id} не найден или недоступен.`,
-        );
-      }
-      return test;
-    }
-
-    const whereCondition = [
-      { id: id, branchId: Equal(userBranchId) },
-      { id: id, branchId: IsNull() },
-    ];
-
-    const test = await this.testsRepository.findOne({
-      where: whereCondition,
-      relations: ['groups', 'groups.questions', 'groups.questions.answers'],
-    });
-
-    if (!test) {
-      throw new NotFoundException(`Тест с ID ${id} не найден или недоступен.`);
-    }
-    return test;
+  async findOneForAttempt(
+    id: number,
+    user: UserTokenPayload,
+  ): Promise<Test> {
+    const test = await this.loadTestWithRelations(id);
+    this.assertBranchAccess(test, user);
+    this.assertDepartmentAccess(test, user);
+    return this.filterActiveStructure(test);
   }
 
   async update(
@@ -164,32 +437,42 @@ export class TestsService {
     updateTestDto: UpdateTestDto,
     user: UserTokenPayload,
   ): Promise<Test> {
-    const test = await this.findOneWithRelations(id, user);
+    const test = await this.loadTestWithRelations(id);
+    this.assertManagementAccess(test, user);
 
-    if (updateTestDto.groups) {
-      const { totalQuestions, groupNames } =
-        this.calculateMetadata(updateTestDto);
+    await this.testsRepository.manager.transaction(async (manager) => {
+      const testRepository = manager.getRepository(Test);
+      const scalarUpdates: Partial<Test> = {};
 
-      test.questionsCount = totalQuestions;
-      test.groupsNames = groupNames;
+      if (updateTestDto.title !== undefined) {
+        scalarUpdates.title = updateTestDto.title;
+      }
 
-      test.groups = updateTestDto.groups.map((groupDto) => {
-        return this.testsRepository.manager.create(
-          'test_groups',
-          groupDto,
-        ) as any;
-      });
-    }
+      if (updateTestDto.departmentNames !== undefined) {
+        scalarUpdates.departmentNames = this.normalizeDepartmentNames(
+          updateTestDto.departmentNames,
+        );
+      }
 
-    if (updateTestDto.title) {
-      test.title = updateTestDto.title;
-    }
+      if (updateTestDto.groups !== undefined) {
+        const { totalQuestions, groupNames } =
+          this.calculateMetadata(updateTestDto);
+        scalarUpdates.questionsCount = totalQuestions;
+        scalarUpdates.groupsNames = groupNames;
+        await this.syncStructure(manager, test, updateTestDto.groups);
+      }
 
-    return this.testsRepository.save(test);
+      if (Object.keys(scalarUpdates).length > 0) {
+        await testRepository.update({ id }, scalarUpdates);
+      }
+    });
+
+    return this.findOneWithRelations(id, user);
   }
 
   async remove(id: number, user: UserTokenPayload): Promise<void> {
-    await this.findOneWithRelations(id, user);
+    const test = await this.loadTestWithRelations(id);
+    this.assertManagementAccess(test, user);
 
     const result = await this.testsRepository.delete(id);
 

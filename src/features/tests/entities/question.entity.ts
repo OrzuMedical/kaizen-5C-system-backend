@@ -1,7 +1,6 @@
 import {
   Entity,
   Column,
-  PrimaryGeneratedColumn,
   ManyToOne,
   OneToMany,
   PrimaryColumn,
@@ -22,6 +21,9 @@ export class Question {
 
   @Column('integer')
   points: number;
+
+  @Column({ default: true })
+  isActive: boolean;
 
   @ManyToOne(() => TestGroup, (group) => group.questions, {
     onDelete: 'CASCADE',
