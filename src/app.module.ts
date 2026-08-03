@@ -1,3 +1,4 @@
+import { join } from 'path';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -12,6 +13,7 @@ import { BranchesModule } from './features/branches/branches.module';
 import { SolutionsModule } from './features/solutions/solutions.module';
 import { HealthController } from './health.controller';
 import { DepartmentsModule } from './features/departments/departments.module';
+import { DatabaseModule } from './database/database.module';
 
 @Module({
   imports: [
@@ -34,6 +36,11 @@ import { DepartmentsModule } from './features/departments/departments.module';
           type: 'postgres',
           autoLoadEntities: true,
           synchronize: configService.get('DB_SYNCHRONIZE', 'true') === 'true',
+          migrations: [join(__dirname, 'database/migrations/*{.ts,.js}')],
+          // Не migrationsRun: TypeORM запускает миграции ДО synchronize,
+          // и на пустой базе они падали бы на отсутствующих таблицах.
+          // Их запускает MigrationsRunner уже после создания схемы.
+          migrationsRun: false,
           retryAttempts,
           retryDelay,
         } satisfies TypeOrmModuleOptions;
@@ -63,6 +70,7 @@ import { DepartmentsModule } from './features/departments/departments.module';
       inject: [ConfigService],
       imports: [ConfigModule],
     }),
+    DatabaseModule,
     AuthModule,
     PermissionsModule,
     RolesModule,
