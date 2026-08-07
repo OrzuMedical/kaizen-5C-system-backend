@@ -2,6 +2,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -11,7 +12,7 @@ import { RoleNames } from '@/common/constants/roles.constants';
 import { Branch } from '../branches/entities/branch.entity';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { Department } from './entities/department.entity';
-import { LEGACY_BRANCH_DEPARTMENTS } from './legacy-departments.constants';
+import { findLegacyDepartments } from './legacy-departments.constants';
 
 export interface CurrentUser {
   roleName: RoleNames;
@@ -20,6 +21,8 @@ export interface CurrentUser {
 
 @Injectable()
 export class DepartmentsService implements OnModuleInit {
+  private readonly logger = new Logger(DepartmentsService.name);
+
   constructor(
     @InjectRepository(Department)
     private readonly departmentsRepository: Repository<Department>,
@@ -28,14 +31,20 @@ export class DepartmentsService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    for (const [branchName, departmentNames] of Object.entries(
-      LEGACY_BRANCH_DEPARTMENTS,
-    )) {
-      const branch = await this.branchesRepository.findOne({
-        where: { name: branchName },
-      });
+    // Идём от филиалов в базе, а не от ключей листа аудита: названия филиалов
+    // заводят руками, и точное совпадение строк раньше молча оставляло филиал
+    // без участков.
+    const branches = await this.branchesRepository.find();
 
-      if (!branch) {
+    for (const branch of branches) {
+      const departmentNames = findLegacyDepartments(branch.name);
+
+      if (!departmentNames) {
+        this.logger.warn(
+          `Для филиала «${branch.name}» нет листа участков 5С — ` +
+            'отделения нужно завести вручную или добавить название в ' +
+            'legacy-departments.constants.ts.',
+        );
         continue;
       }
 

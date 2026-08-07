@@ -1,3 +1,23 @@
+/**
+ * Ключи LEGACY_BRANCH_DEPARTMENTS — написания из листа аудита 5С, а филиалы
+ * в базе заводят руками через админку, поэтому там встречаются другие
+ * варианты того же названия («Юнусабад» вместо «Юнусобод»). Без этой карты
+ * участки для такого филиала просто не заводятся, и сотрудник видит пустой
+ * список отделений при входе.
+ *
+ * Ключ — как написано в базе, значение — ключ LEGACY_BRANCH_DEPARTMENTS.
+ */
+const LEGACY_BRANCH_NAME_ALIASES: Record<string, string> = {
+  Юнусабад: 'Юнусобод',
+  Юнусабод: 'Юнусобод',
+  Юнусобад: 'Юнусобод',
+  Аккургон: 'Аккурган',
+  Оккурган: 'Аккурган',
+  Зангиата: 'Зангиота',
+  Янгибазар: 'Янгибозор',
+  Янгибозар: 'Янгибозор',
+};
+
 export const LEGACY_BRANCH_DEPARTMENTS: Record<string, string[]> = {
   Аккурган: [
     '2-корпус Фитобар',
@@ -253,3 +273,27 @@ export const LEGACY_BRANCH_DEPARTMENTS: Record<string, string[]> = {
     'Гимнастика зали',
   ],
 };
+
+const normalizeBranchName = (name: string): string =>
+  name.trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+
+const DEPARTMENTS_BY_NORMALIZED_BRANCH = new Map<string, string[]>([
+  ...Object.entries(LEGACY_BRANCH_DEPARTMENTS).map(
+    ([branchName, departments]) =>
+      [normalizeBranchName(branchName), departments] as const,
+  ),
+  ...Object.entries(LEGACY_BRANCH_NAME_ALIASES).map(
+    ([alias, branchName]) =>
+      [
+        normalizeBranchName(alias),
+        LEGACY_BRANCH_DEPARTMENTS[branchName],
+      ] as const,
+  ),
+]);
+
+/**
+ * Возвращает участки аудита 5С для филиала с учётом регистра и известных
+ * вариантов написания названия. null — если лист для филиала не заведён.
+ */
+export const findLegacyDepartments = (branchName: string): string[] | null =>
+  DEPARTMENTS_BY_NORMALIZED_BRANCH.get(normalizeBranchName(branchName)) ?? null;

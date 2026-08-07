@@ -25,6 +25,7 @@ describe('DepartmentsService', () => {
     };
     const branchesRepository = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
     };
 
     return {
@@ -36,6 +37,35 @@ describe('DepartmentsService', () => {
       branchesRepository,
     };
   };
+
+  it('seeds audit departments for a branch saved under an alternative spelling', async () => {
+    const { service, departmentsRepository, branchesRepository } =
+      makeService();
+    branchesRepository.find.mockResolvedValue([
+      { id: 7, name: 'Юнусабад' } as Branch,
+    ]);
+
+    await service.onModuleInit();
+
+    expect(departmentsRepository.upsert).toHaveBeenCalledTimes(1);
+    const [rows] = departmentsRepository.upsert.mock.calls[0] as [
+      Array<{ name: string; branchId: number }>,
+    ];
+    expect(rows).toContainEqual({ name: 'Регистратура', branchId: 7 });
+    expect(rows).toContainEqual({ name: 'Косметология', branchId: 7 });
+  });
+
+  it('skips seeding for a branch without an audit sheet', async () => {
+    const { service, departmentsRepository, branchesRepository } =
+      makeService();
+    branchesRepository.find.mockResolvedValue([
+      { id: 9, name: 'Новый филиал' } as Branch,
+    ]);
+
+    await service.onModuleInit();
+
+    expect(departmentsRepository.upsert).not.toHaveBeenCalled();
+  });
 
   it('creates a department for the selected branch as admin', async () => {
     const { service, departmentsRepository, branchesRepository } =
